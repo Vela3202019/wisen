@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from wisen import config
+from wisen.connectors.project import repo_name
 from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
@@ -118,7 +119,7 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
             session_id=f"opencode:{s['id']}",
             source="opencode",
             project_path=s.get("directory", ""),
-            project_name=s.get("title") or Path(s.get("directory", "opencode")).name,
+            project_name=repo_name(s["directory"]) if s.get("directory") else s.get("title") or "opencode",
             date=session_date,
             started_at=turns[0].timestamp,
             ended_at=turns[-1].timestamp,

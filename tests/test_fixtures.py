@@ -30,7 +30,7 @@ async def main():
     assert by_source.get("codex") == 1, f"expected 1 codex session, got {by_source}"
 
     cc = next(s for s in result.sessions if s.source == "claude-code")
-    assert cc.project_name == "app", cc.project_name  # '-Users-dev-demo-app' → /Users/dev/demo/app
+    assert cc.project_name == "demo-app", cc.project_name  # the event cwd /Users/dev/demo-app, not the lossy decoding of the folder name
     assert cc.date == FIXTURE_DATE, cc.date
     assert any("pagination" in t.content for t in cc.turns)
     assert any(t.tool_names for t in cc.turns), "expected tool calls in claude-code turns"

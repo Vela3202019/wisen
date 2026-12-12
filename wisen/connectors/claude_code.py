@@ -48,6 +48,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from wisen import config
+from wisen.connectors.project import repo_name
 from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
@@ -229,9 +230,6 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
         if not project_dir.is_dir() or project_dir.name == _OWN_PROJECT:
             continue
 
-        project_path = _decode_project_path(project_dir.name)
-        project_name = Path(project_path).name
-
         for jsonl_file in project_dir.glob("*.jsonl"):
             events = _parse_jsonl(jsonl_file)
             if not events:
@@ -241,6 +239,13 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
                 turns = _events_to_turns(session_events)
                 if not turns:
                     continue
+
+                # The folder name is lossy (dashes vs path separators); events carry the real cwd.
+                project_path = next(
+                    (e["cwd"] for e in session_events if e.get("cwd")),
+                    _decode_project_path(project_dir.name),
+                )
+                project_name = repo_name(project_path)
 
                 session_date = turns[0].timestamp.date().isoformat()
                 if date and session_date != date:
