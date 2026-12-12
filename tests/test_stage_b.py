@@ -206,7 +206,7 @@ async def generate(system_prompt, user_prompt, output_type, model):
             mood_signals_user=" / ".join(turns), mood_signals_agent="careful", topics_raw=["api"],
             key_moments=[{"session_source": "claude-code", "turn_id": "t1", "quote": t, "significance": "raw"} for t in turns],
             commit_drift="none", friction_observed=["the test command again"],
-            yesterday_recs_followed=[], yesterday_recs_ignored=[], 
+            yesterday_recs_followed=[], yesterday_recs_ignored=[],
             day_summary="Asked: " + " / ".join(turns))
     # The server's Synthesizer echoes its whole prompt into the reflection.
     server_prompts.append(user_prompt)
@@ -596,7 +596,7 @@ async def check_stage_a_keeps_out():
     creds = await server.device(browser, "laptop-d")
     obs = DayObservation(mood_signals_user="", mood_signals_agent="", topics_raw=[], key_moments=[],
                          commit_drift="", friction_observed=[],
-                         yesterday_recs_followed=[], yesterday_recs_ignored=[], 
+                         yesterday_recs_followed=[], yesterday_recs_ignored=[],
                          day_summary="")
     async with server.http() as http, CloudClient(creds, http) as client:
         try:

@@ -937,7 +937,7 @@ def _fake_model(prompts: list[str]) -> None:
                 mood_signals_user=user_prompt, mood_signals_agent="careful", topics_raw=RAW,
                 key_moments=[{"session_source": "claude-code", "turn_id": "t1", "quote": q, "significance": "raw"} for q in RAW],
                 commit_drift="none", friction_observed=RAW,
-                yesterday_recs_followed=[], yesterday_recs_ignored=[], 
+                yesterday_recs_followed=[], yesterday_recs_ignored=[],
                 day_summary=user_prompt,
             )
         return Reflection(

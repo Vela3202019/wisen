@@ -235,7 +235,7 @@ def test_observation_and_usage_packets():
         mood_signals_user=f"terse; pasted {FAKE_KEY}", mood_signals_agent="careful",
         topics_raw=["hooks"], key_moments=[{"session_source": "claude-code", "turn_id": "t1", "quote": QUOTE, "significance": "x"}],
         commit_drift="none", friction_observed=[ABS_PATH],
-        yesterday_recs_followed=[], yesterday_recs_ignored=[], 
+        yesterday_recs_followed=[], yesterday_recs_ignored=[],
         day_summary=f"Mailed {EMAIL}.",
     )
     out = egress.check(observation_packet(obs, "2026-10-17")).model_dump_json()
