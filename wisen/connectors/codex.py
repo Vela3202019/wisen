@@ -46,6 +46,9 @@ from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
     compute_metadata,
+    fold_tool_calls,
+    interruption_turn,
+    tool_call_turn,
 )
 
 _CODEX_DIR = config.root() / ".codex"
@@ -56,6 +59,9 @@ _SKIP_ROLES = {"developer", "system"}
 
 # event_msg types that carry the actual user text
 _USER_MSG_TYPES = {"user_message"}
+
+# response_item types that are the agent calling a tool; the tool's name is payload["name"]
+_TOOL_CALL_TYPES = {"function_call", "custom_tool_call"}
 
 
 def _parse_session_file(path: Path) -> list[NormalizedSession]:
@@ -99,6 +105,9 @@ def _parse_session_file(path: Path) -> list[NormalizedSession]:
 
         # response_item: assistant or user message
         if etype == "response_item":
+            if payload.get("type") in _TOOL_CALL_TYPES and payload.get("name"):
+                turns.append(tool_call_turn([payload["name"]], ts))
+                continue
             role = payload.get("role", "")
             if role in _SKIP_ROLES:
                 continue
@@ -127,6 +136,10 @@ def _parse_session_file(path: Path) -> list[NormalizedSession]:
         # event_msg with user_message type — captures the raw user prompt text
         elif etype == "event_msg":
             msg_type = payload.get("type", "")
+            # "interrupted" is the user stopping the turn; the other reasons ("replaced", "review_ended") are not.
+            if msg_type == "turn_aborted" and payload.get("reason") == "interrupted":
+                turns.append(interruption_turn(ts))
+                continue
             if msg_type not in _USER_MSG_TYPES:
                 continue
             text = payload.get("message", "").strip()
@@ -151,6 +164,9 @@ def _parse_session_file(path: Path) -> list[NormalizedSession]:
         return []
 
     turns.sort(key=lambda t: t.timestamp)
+    turns = fold_tool_calls(turns)
+    if not turns:
+        return []
     date = turns[0].timestamp.date().isoformat()
 
     return [NormalizedSession(

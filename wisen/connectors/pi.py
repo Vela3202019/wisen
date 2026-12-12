@@ -68,6 +68,9 @@ from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
     compute_metadata,
+    fold_tool_calls,
+    interruption_turn,
+    tool_call_turn,
 )
 
 _DEFAULT_PI_EXPORT_DIR = config.root() / ".wisen" / "exports" / "pi"
@@ -266,17 +269,22 @@ def _session_turns(path: list[dict]) -> list[Turn]:
         else:
             continue
 
+        ts = _parse_ts(e.get("timestamp"))
         text = text.strip()
-        if not text:
-            continue
-        turns.append(Turn(
-            role=role,
-            content=text,
-            timestamp=_parse_ts(e.get("timestamp")),
-            has_tool_call=bool(tool_names),
-            tool_names=tool_names,
-        ))
-    return turns
+        if text:
+            turns.append(Turn(
+                role=role,
+                content=text,
+                timestamp=ts,
+                has_tool_call=bool(tool_names),
+                tool_names=tool_names,
+            ))
+        elif tool_names:
+            turns.append(tool_call_turn(tool_names, ts))
+        # An abort is the user stopping the agent; "error" is the provider failing, so it is not one.
+        if role == "assistant" and msg.get("stopReason") == "aborted":
+            turns.append(interruption_turn(ts))
+    return fold_tool_calls(turns)
 
 
 def _parse_session_file(path: Path, project_dir: Path) -> NormalizedSession | None:

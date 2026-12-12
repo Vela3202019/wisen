@@ -31,6 +31,8 @@ from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
     compute_metadata,
+    fold_tool_calls,
+    tool_call_turn,
 )
 
 _GEMINI_DIR = config.root() / ".gemini"
@@ -66,7 +68,12 @@ def _turns_from_history(history: list[dict], base_ts: datetime) -> list[Turn]:
         text = " ".join(
             p.get("text", "") for p in parts if isinstance(p, dict)
         ).strip()
-        if not text:
+        tool_names = [
+            p["functionCall"]["name"] for p in parts
+            if role == "assistant" and isinstance(p, dict)
+            and isinstance(p.get("functionCall"), dict) and p["functionCall"].get("name")
+        ]
+        if not text and not tool_names:
             continue
 
         # Per-message timestamp if present, otherwise synthesize
@@ -77,12 +84,17 @@ def _turns_from_history(history: list[dict], base_ts: datetime) -> list[Turn]:
             from datetime import timedelta
             ts = base_ts + timedelta(seconds=i)
 
+        if not text:
+            turns.append(tool_call_turn(tool_names, ts))
+            continue
         turns.append(Turn(
             role=role,
             content=text,
             timestamp=ts,
+            has_tool_call=bool(tool_names),
+            tool_names=tool_names,
         ))
-    return turns
+    return fold_tool_calls(turns)
 
 
 def _parse_checkpoint(path: Path) -> NormalizedSession | None:
