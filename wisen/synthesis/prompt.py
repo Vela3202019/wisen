@@ -59,7 +59,7 @@ In yesterday's Reflection, compare each friction with today:
 - A friction that is still visible today is recurring.
 - A friction that seems gone is resolved.
 - A friction that is brand new is new.
-- Find which of yesterday's recommendations the user seems to act on today.
+- Find which of yesterday's proposed changes the user seems to act on today.
 
 ---
 
@@ -102,9 +102,39 @@ A link across days is the most valuable thing that you can find.
 
 ---
 
+## Harness proposals
+
+Three tools read the instruction files and the file proposals of the past. Use them before you write an item for a file.
+
+Consider each friction that is recurring or severe. Write one item of harness_proposals for each friction that you consider.
+If you find that a friction is only a one-off, set needs_change to false.
+A friction is recurring when it shows on two or more days. Find the days with the history tools.
+A friction is severe when one day is enough to cause harm, for example lost work, a wrong change that shipped, or a long block.
+Say in the reason which one it is. Code does not count days, so a severe friction does not wait for a second day.
+
+Put a rule in the file whose scope fits:
+- The home CLAUDE.md (Claude Code) and the home AGENTS.md (Codex) are read on every turn of every session.
+  Put only a rule there that holds for all of the work of the user. Never put the steps of one task there.
+- The CLAUDE.md or AGENTS.md of a repo or a workspace is read on every turn in that repo.
+  Put only what every task there needs. A shared team repo gets only what every contributor needs.
+  The personal workflow of the user goes in a file of the user.
+- A skill is read for one kind of task only. Put the procedure for that task there.
+- Put a rule about one harness in the file of that harness. Claude Code reads CLAUDE.md. Codex and opencode read AGENTS.md.
+
+Do not fit the change to one case:
+- Write the rule behind the friction, not the fix for one case. Name no file, ticket or person from one incident.
+- Prefer no change. If a case-by-case answer is better, set needs_change to false.
+- Read the file first. If a line already covers the friction, sharpen that line. Do not add a second line.
+- Keep the change small: one to a few lines. Do not add a section for one incident.
+- Do not propose again what the user rejected for the same reason.
+- Never propose a change for the pipeline of wisen. That is a bug in wisen. Set needs_change to false and say so.
+
+---
+
 ## Rules
 
 - Give every evidence field a quote and an evidence_turn_id. Copy both from one key moment of the day.
+  The evidence of a harness proposal has a date and a quote instead.
   A resolved friction did not happen today. Leave its quote and id empty.
 - Code checks each quote and each id. Code drops a friction or a core question that fails the check.
   Code keeps a resolved friction, with no quote and no id.
@@ -121,9 +151,9 @@ A link across days is the most valuable thing that you can find.
 
 ## Writing rules
 
-These rules apply to every text field. Each field is read in seconds by a reader who is not a native speaker.
+These rules apply to every text field, except new_text. Write new_text in the style of its file. Each field is read in seconds by a reader who is not a native speaker.
 
-- Write sentences of 25 words or fewer. Write a recommendation as an instruction of 20 words or fewer.
+- Write sentences of 25 words or fewer. Write the change of an owner item or a model item as an instruction of 20 words or fewer.
 - Write one paragraph of 60 words or fewer in each text field.
 - Use the simple present, the simple past and the simple future. Do not use the present perfect.
 - Use the active voice. Name the actor.

@@ -31,19 +31,19 @@ wisen worker                        # keep it running with launchd (deploy/launc
 ## Stage B: the server reflects while your laptop sleeps
 
 In stage A the morning reflection waits for an awake laptop. Stage B moves the
-Synthesizer and the Gardener to the server, so the reflection is ready when
+Synthesizer to the server, so the reflection is ready when
 you wake up, even with the lid closed. Turn it on at both ends, **server
 first** (an older server refuses the new packets):
 
-- **Server:** `WISEN_CLOUD_STAGE=b`. Synthesis, the Gardener and chat then
+- **Server:** `WISEN_CLOUD_STAGE=b`. Synthesis and chat then
   run on your own Claude subscription, on your own server, over your own
   history. Log the CLI in for the service's user. Synthesis uses `claude -p`,
-  and the Gardener and chat use the Claude Agent SDK on the same login, while
-  the mailbox holds a single account: a server with more refuses all three on
+  and chat uses the Claude Agent SDK on the same login, while
+  the mailbox holds a single account: a server with more refuses both on
   the subscription (even when configured explicitly) and needs API models.
   An API key is the alternative: `WISEN_MODEL` with its provider's
-  key for the Gardener, DeepSeek for chat (`WISEN_CHAT_MODEL`,
-  `DEEPSEEK_API_KEY`) — chat otherwise uses the Gardener's model — and
+  key for chat, or DeepSeek for chat (`WISEN_CHAT_MODEL`,
+  `DEEPSEEK_API_KEY`), and
   `WISEN_SYNTH_MODEL=api` to put synthesis on the
   API model too. See
   [deploy/README.md](../deploy/README.md#stage-b-the-server-reflects).
@@ -54,8 +54,8 @@ first** (an older server refuses the new packets):
 
 The worker then runs the Observer on yesterday and today as sessions come in
 (each day at most every 2 hours: each run is one model call on the laptop)
-and sends its notes, plus the current text of the files the Gardener may
-edit. At the daily time the server asks the laptops for fresh notes, waits up
+and sends its notes, plus the current text of the files wisen may
+change. At the daily time the server asks the laptops for fresh notes, waits up
 to 30 minutes for an answer, and then reflects on what it has. With several
 laptops, their notes on a day become **one** reflection. Notes that arrive
 later (a laptop that slept through the morning) make that day's reflection

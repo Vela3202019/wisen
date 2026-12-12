@@ -15,6 +15,7 @@ from pathlib import Path
 
 from wisen.cloud.mailbox import MIGRATIONS as CLOUD_MIGRATIONS
 from wisen.cloud.mailbox import Mailbox
+from wisen.gardener.targets import SnapshotFiles
 from wisen.packets import content_id
 from wisen.store import MIGRATIONS, SqliteStore, migrate
 from wisen.synthesis import agent, evidence, facts, history_tools
@@ -58,7 +59,7 @@ def _draft(**changes) -> ReflectionDraft:
     question = {"question": "Why twice?", "why_now": "w", "first_seen": DATE, "status": "new", **ok}
     base = {"date": DATE, "aha": {"title": "t", "detail": "d", **ok}, "frictions": [friction],
             "core_questions": [question], "user_mood": mood, "agent_mood": mood, "topics": [],
-            "alignment_score": 0.7, "recommendations": []}
+            "alignment_score": 0.7, "harness_proposals": []}
     return ReflectionDraft.model_validate({**base, **changes})
 
 
@@ -166,7 +167,7 @@ def test_reflect_checks_the_draft_sets_the_code_fields_and_counts_in_the_trace()
         store = SqliteStore(tmp / "wisen.db", "local")
         facts_ = facts.DayFacts(date=DATE, sessions=[], repos=[], tools={}, skills={}, models_by_agent={}, config_changes=[],
                                 configs_without_history=0)
-        reflection = asyncio.run(agent.reflect(obs, facts_, DATE, "m", store))
+        reflection = asyncio.run(agent.reflect(obs, facts_, DATE, "m", store, SnapshotFiles({}))).reflection
     finally:
         agent._run_synthesizer, history_tools.TRACE_DIR = saved
     assert reflection.alignment_label == "mild-friction"        # 0.84 is under the 0.85 band
@@ -231,7 +232,10 @@ def test_conversion_maps_what_maps_and_invents_nothing():
     new = convert(OLD, stats)
     Reflection.model_validate({k: v for k, v in new.items() if k != "synthesized_at"})
     assert not set(REMOVED) & set(new) and new["synthesized_at"] == OLD["synthesized_at"]
-    assert new["recommendations"] == OLD["recommendations"] and new["date"] == "2026-07-04"
+    assert "recommendations" not in new and new["date"] == "2026-07-04"
+    assert new["harness_proposals"] == [{"friction": "", "needs_change": True, "reason": "Duplicate.",
+                                         "target": "owner", "change": "Remove one hook.", "evidence": []}]
+    assert stats["recommendation_claude-md"] == 1 and stats["harness_proposals"] == 1
     assert new["aha"]["title"] == "One hook ran from two settings files and…"
     assert new["aha"]["detail"] == OLD["insight"]
     first, second = new["frictions"]
@@ -256,11 +260,12 @@ def test_conversion_maps_what_maps_and_invents_nothing():
     print("✓ conversion: mapped from the sources, empty where there is none, no evidence id invented")
 
 
-def _old_store(docs: list[dict]) -> Path:
-    """A store file at the schema before the conversion, holding old Reflections."""
+def _old_store(docs: list[dict], steps_left: int = 2) -> Path:
+    """A store file `steps_left` steps before the current schema (by default before both conversions),
+    holding the given Reflections."""
     path = Path(tempfile.mkdtemp()) / "wisen.db"
     conn = sqlite3.connect(path)
-    migrate(conn, "core", MIGRATIONS[:-1])
+    migrate(conn, "core", MIGRATIONS[:-steps_left])
     for user, doc in docs:
         conn.execute("INSERT INTO reflections (user_id, date, doc) VALUES (?, ?, ?)", (user, doc["date"], json.dumps(doc)))
     conn.commit()
@@ -300,7 +305,7 @@ def test_the_database_is_copied_before_the_conversion_and_only_when_there_is_som
     assert str(bak) in out.getvalue()                                       # the log line says where it is
     saved = sqlite3.connect(bak)
     assert saved.execute("SELECT doc FROM reflections ORDER BY user_id, date").fetchall() == before   # the old shape
-    assert saved.execute("SELECT version FROM schema_version WHERE component = 'core'").fetchone()[0] == len(MIGRATIONS) - 1
+    assert saved.execute("SELECT version FROM schema_version WHERE component = 'core'").fetchone()[0] == len(MIGRATIONS) - 2
     saved.close()
     out = io.StringIO()
     with redirect_stdout(out):
@@ -313,6 +318,35 @@ def test_the_database_is_copied_before_the_conversion_and_only_when_there_is_som
     SqliteStore(fresh, "local")                                             # a new file has nothing to convert
     assert not list(fresh.parent.glob("wisen.db.bak-*"))
     print("✓ store: a backup before the conversion, once, only when a Reflection needs converting")
+
+
+def test_recommendations_become_harness_proposals_in_a_store_at_the_previous_version():
+    """A file already converted by the first step (new fields, `recommendations` still there)."""
+    import io
+    from contextlib import redirect_stdout
+    step7 = {k: v for k, v in convert(OLD).items() if k != "harness_proposals"}
+    step7["recommendations"] = [{"target": "claude-md", "action": "Remove one hook.", "reason": "Duplicate."},
+                                {"target": "workflow", "action": "Review in the morning.", "reason": "Fewer redos."},
+                                {"target": "mcp-config", "action": "  ", "reason": "No action to keep."}]
+    path = _old_store([("local", step7), ("other", {**step7, "date": "2026-07-05"})], steps_left=1)
+    out = io.StringIO()
+    with redirect_stdout(out):
+        store = SqliteStore(path, "local")
+    (bak,) = path.parent.glob("wisen.db.bak-*")
+    assert re.fullmatch(r"wisen\.db\.bak-core7-\d{8}T\d{6}Z", bak.name), bak.name
+    kept = sqlite3.connect(bak).execute("SELECT doc FROM reflections WHERE user_id = 'local'").fetchone()[0]
+    assert "recommendations" in json.loads(kept)                            # the copy is the shape before
+    (doc,) = asyncio.run(store.list_reflections())
+    assert "recommendations" not in doc
+    assert doc["harness_proposals"] == [
+        {"friction": "", "needs_change": True, "reason": "Duplicate.", "target": "owner",
+         "change": "Remove one hook.", "evidence": []},
+        {"friction": "", "needs_change": True, "reason": "Fewer redos.", "target": "owner",
+         "change": "Review in the morning.", "evidence": []}]               # the one with no action is left out
+    Reflection.model_validate({k: v for k, v in doc.items() if k != "synthesized_at"})
+    CloudReflection.model_validate(doc)
+    assert len(asyncio.run(SqliteStore(path, "other").list_reflections())) == 1
+    print("✓ store: a file at the previous version gets its recommendations converted, after a backup")
 
 
 def test_server_result_packets_and_mirrored_rows_are_converted():
@@ -383,7 +417,7 @@ def test_synthesizer_text_is_short_and_free_of_the_removed_fields():
                  "mind_map", "your_mood", "acted_on_recommendations"):
         assert gone not in SYNTHESIZER_PROMPT and gone not in texts["fields"], gone
     assert SYNTHESIZER_PROMPT.count("Writing rules") == 1                    # the writing rules appear once
-    assert len(SYNTHESIZER_PROMPT.split()) < 600
+    assert len(SYNTHESIZER_PROMPT.split()) < 1000   # step 9 added the scope of each file and the rules against overfit
     print("✓ text: Synthesizer prompt and field descriptions: sentences of 25 words or fewer, no removed field, no REM")
 
 

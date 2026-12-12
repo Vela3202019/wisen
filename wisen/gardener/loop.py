@@ -1,62 +1,43 @@
 """
-The Gardener loop as durable jobs on the laptop (wisen/jobs.py):
+The proposal loop as durable jobs on the laptop (wisen/jobs.py). The Synthesizer writes the proposals
+(wisen/synthesis/harness.py checks them, wisen/synthesis/job.py runs the steps that record them); this
+file replays each draft, records it as a proposal, and carries a proposal from decision to measurement:
 
-  garden            garden:<date>             after a day's synthesis: record the day's
-                                              metrics, run the Gardener, replay each draft,
-                                              and record its proposals as that day's batch
-  gardener-resume   gardener-resume:<run>     once every proposal of a run is decided:
-                                              resume the run with the decisions
   apply-proposal    apply:<proposal>:<approval> an approval: the branch (wisen/gardener/applier.py)
   measure-proposal  measure:<proposal>        2 weeks after merge: the field check; "worse"
                                               drafts a revert proposal
   expire-proposal   expire-proposal:<proposal>  7 days unanswered (wisen/proposals.py)
 
 `on_decided` is how a decision (from the server's feed, the CLI, or an
-expiry) turns into the next jobs. See docs/plan/cloud-architecture.md §5.
+expiry) turns into the next job. See docs/plan/cloud-architecture.md §5.
 """
 import asyncio
+import hashlib
 import json
-import uuid
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
-
-from pydantic import BaseModel
-from pydantic_ai import (
-    ConversationTypeAdapter,
-    DeferredToolRequests,
-    DeferredToolResults,
-    ToolApproved,
-    ToolDenied,
-)
 
 from wisen import config
 from wisen.evals import runner, verification
 from wisen.evals.cases import Case, load_cases
 from wisen.evals.manifest import require_claude_target
 from wisen.gardener import applier
-from wisen.gardener.agent import Deps, Draft, build_agent, change_lines
+from wisen.gardener.drafts import Draft, change_lines
 from wisen.gardener.git import GitError, one_file_diff
-from wisen.gardener.targets import Refused, SnapshotFiles, Target, resolve
+from wisen.gardener.targets import Refused, Target, resolve
 from wisen.jobs import JobContext, JobEngine, ts
-from wisen.llm import agent_model_name, as_model, model_problem
+from wisen.llm import agent_model_name
 from wisen.proposals import Proposals, expire_proposal_job
 from wisen.store import SqliteStore
 
 EXPIRES_AFTER = timedelta(days=7)
 OPEN = ("proposed", "approved", "applied")
-TENDS = ("claude-md", "agents-md")   # reflection recommendation targets the Gardener acts on
-
-
-def gardener_model():
-    """The model the Gardener runs on: the chat model (wisen/llm.py), an API
-    model or the Claude subscription."""
-    return as_model(agent_model_name())
 
 
 # The replay runner's interface (wisen/evals/runner.py); a test swaps in a fake.
 async def replay_case(case: Case, variant: runner.Variant, k: int) -> dict:
-    """The Gardener's replay, judged on the Gardener's own model too, so a
+    """The replay before approval, judged on the chat model (`agent_model_name`) too, so a
     subscription alone covers the whole run (wisen/evals/judge.py)."""
     return await runner.run_case(case, variant, k, model=agent_model_name())
 
@@ -67,13 +48,6 @@ def replay_cap() -> int:
 
 def claude_dir() -> Path:
     return config.root() / ".claude" / "projects"
-
-
-class GardenerRun(BaseModel):
-    run_id: str
-    conversation: str
-    output: str | None
-    drafts: list[Draft]
 
 
 # ── reading the store ─────────────────────────────────────────────────────────
@@ -107,60 +81,6 @@ def past_outcomes(store: SqliteStore, limit: int = 50) -> list[dict]:
         LEFT JOIN proposal_decisions d ON d.proposal_id = p.id
         LEFT JOIN proposal_measures m ON m.proposal_id = p.id
         WHERE p.user_id = ? ORDER BY p.created_at DESC LIMIT ?""", limit)]
-
-
-def wants_tending(reflection: dict) -> bool:
-    """Run the Gardener only when the day points at an instruction file."""
-    return (any(r.get("target") in TENDS for r in reflection.get("recommendations", []))
-            or any(f.get("kind") == "missing-skill" for f in reflection.get("frictions", [])))
-
-
-async def recent_reflections(store: SqliteStore, day: str) -> list[dict]:
-    """The week the Gardener reads on `day`: that day's reflection and the six before it."""
-    after = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
-    return await store.list_reflections(limit=7, before=after)
-
-
-async def build_prompt(store: SqliteStore, day: str) -> str:
-    lines = [f"Today is {day}.", "", "## Recent reflections, newest first"]
-    for r in await recent_reflections(store, day):
-        lines.append(f"\n### {r.get('date')} ({r.get('alignment_label', '?')})")
-        for f in r.get("frictions", []):
-            lines.append(f"- friction [{f.get('kind')}]: {f.get('detail')} (evidence: {f.get('quote')})")
-        for rec in r.get("recommendations", []):
-            lines.append(f"- recommendation [{rec.get('target')}]: {rec.get('action')} — {rec.get('reason')}")
-        if r.get("aha"):
-            lines.append(f"- aha: {r['aha']['detail']}")
-    outcomes = await asyncio.to_thread(past_outcomes, store)
-    lines += ["", "## Your past proposals and what happened to them (past_proposals has their content)"]
-    for o in outcomes:
-        what = o["state"]
-        if o["decision"] == "rejected":
-            what += f"; the owner's note: {o['note'] or '(none)'}"
-        if o["verdict"]:
-            what += f"; measured {o['verdict']}: {o['reason']}"
-        lines.append(f"- {o['target']}: {what}")
-    if not outcomes:
-        lines.append("- none yet")
-    return "\n".join(lines)
-
-
-# ── garden: propose ───────────────────────────────────────────────────────────
-
-async def propose(store: SqliteStore, day: str, snapshot: SnapshotFiles | None = None) -> GardenerRun:
-    """One Gardener run over the week up to `day`. On the server, `snapshot`
-    holds the files the laptops uploaded; on the laptop it is None and the
-    Gardener reads its repos."""
-    deps = Deps(snapshot=snapshot, open_targets=await asyncio.to_thread(open_targets, store),
-                reflection_dates={r["date"] for r in await recent_reflections(store, day)},
-                history=await asyncio.to_thread(past_outcomes, store),
-                proposed=await asyncio.to_thread(proposed_changes, store))
-    result = await build_agent(gardener_model()).run(await build_prompt(store, day), deps=deps)
-    conversation = ConversationTypeAdapter.dump_json(result.conversation).decode()
-    if isinstance(result.output, DeferredToolRequests):
-        drafts = [deps.drafts[c.tool_call_id] for c in result.output.approvals if c.tool_call_id in deps.drafts]
-        return GardenerRun(run_id=uuid.uuid4().hex, conversation=conversation, output=None, drafts=drafts)
-    return GardenerRun(run_id=uuid.uuid4().hex, conversation=conversation, output=result.output, drafts=[])
 
 
 def _cases_for(t: Target) -> list[Case]:
@@ -240,28 +160,25 @@ def eval_summary(report: dict | None, cost: dict, missing: str = NO_CASES) -> st
             f"(paired improvement and clean-set non-regression): {rule}. Replay cost: {spent}.{now}")
 
 
-def record_run(store: SqliteStore, proposals: Proposals, run: GardenerRun, replays: dict, day: str,
-               missing: str = NO_CASES) -> list[str]:
-    """The run and its proposals, in one transaction; a rerun finds them."""
+def record_proposals(store: SqliteStore, proposals: Proposals, drafts: list[Draft], replays: dict, day: str,
+                     missing: str = NO_CASES) -> list[str]:
+    """The drafts as proposals, in one transaction. A draft's request id names its file and its change, so
+    a rerun finds the proposal it made instead of making a second one. `replays` is the replay report
+    of each draft, by target."""
     now = proposals.clock()
     cost = cost_now(store, day)
     ids = []
     with store.transaction() as conn:
-        conn.execute(
-            "INSERT INTO gardener_runs (id, user_id, date, conversation, state, output, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
-            (run.run_id, store.user_id, day, run.conversation, "paused" if run.drafts else "done", run.output,
-             ts(now), ts(now)),
-        )
-        for d in run.drafts:
-            report = replays.get(d.tool_call_id)
+        for d in drafts:
+            report = replays.get(d.target)
             payload = {"diff": d.diff, "rationale": d.rationale, "evidence": d.evidence,
-                       "eval_summary": eval_summary(report, cost, missing), "batch": day, "run_id": run.run_id,
-                       "tool_call_id": d.tool_call_id, "base_blob": d.base_blob, "replay": report}
+                       "eval_summary": eval_summary(report, cost, missing), "batch": day,
+                       "base_blob": d.base_blob, "replay": report}
             if d.device_id is not None:
                 payload["device_id"] = d.device_id   # the laptop that applies it
-            ids.append(proposals.create_in(conn, d.target, payload, f"gardener:{run.run_id}:{d.tool_call_id}",
-                                           "gardener", now + EXPIRES_AFTER).id)
+            key = hashlib.sha256(f"{d.target}\n{change_lines(d.diff)}".encode()).hexdigest()[:16]
+            ids.append(proposals.create_in(conn, d.target, payload, f"synthesizer:{day}:{key}",
+                                           "synthesizer", now + EXPIRES_AFTER).id)
     return ids
 
 
@@ -279,48 +196,18 @@ def record_metrics(store: SqliteStore, day: str, days: int = 14) -> int:
     return len(rows)
 
 
-async def garden_job(ctx: JobContext, args: dict) -> dict:
-    store, day = ctx.engine.store, args["date"]
-    await ctx.step("metrics", lambda: asyncio.to_thread(record_metrics, store, day), replay_safe=True)
-    reflection = await store.get_reflection(day)
-    if reflection is None or not wants_tending(reflection):
-        return {"date": day, "proposals": 0}
-    # A proposal needs the problem on two different days, so one reflection
-    # alone can propose nothing: no model run.
-    if len(await recent_reflections(store, day)) < 2:
-        return {"date": day, "proposals": 0, "skipped": "only one reflection so far"}
-    if problem := await asyncio.to_thread(model_problem):
-        return {"date": day, "proposals": 0, "skipped": problem, "needs_key": True}
-    run = await ctx.step("propose", lambda: propose(store, day), replay_safe=True, output=GardenerRun)
-    replays = {}
-    for d in run.drafts:
-        replays[d.tool_call_id] = await ctx.step(f"replay:{d.tool_call_id}", lambda d=d: replay_draft(d),
-                                                 replay_safe=True, output=dict | None)
-    ids = await ctx.step("record", lambda: asyncio.to_thread(
-        record_run, store, Proposals(store, ctx.engine.clock), run, replays, day), replay_safe=True, output=list[str])
-    return {"date": day, "proposals": len(ids), "run_id": run.run_id}
-
-
 # ── decisions ─────────────────────────────────────────────────────────────────
 
-def _run_open(store: SqliteStore, run_id: str) -> int:
-    return _rows(store, "SELECT COUNT(*) FROM proposals WHERE user_id = ? AND state = 'proposed' "
-                        "AND json_extract(payload, '$.run_id') = ?", run_id)[0][0]
-
-
 async def on_decided(store: SqliteStore, engine: JobEngine, proposal_id: str) -> None:
-    """After a decision or an expiry: an approval queues the applier, and a
-    run with no undecided proposal left queues its resume. Both are keyed by
-    request id, so hearing a decision twice queues nothing new."""
+    """After a decision or an expiry: an approval queues the applier. It is keyed by
+    request id, so hearing a decision twice queues nothing new. A rejection note
+    reaches the Synthesizer through `list_past_file_proposals` the next night."""
     p = await Proposals(store).get(proposal_id)
     if p is None:
         return
     if p.state == "approved":
         approval = await asyncio.to_thread(applier.attempt, store, proposal_id)
         await engine.enqueue("apply-proposal", {"proposal_id": proposal_id}, request_id=f"apply:{proposal_id}:{approval}")
-    run_id = p.payload.get("run_id")
-    if run_id and p.state != "proposed" and not await asyncio.to_thread(_run_open, store, run_id):
-        await engine.enqueue("gardener-resume", {"run_id": run_id}, request_id=f"gardener-resume:{run_id}")
 
 
 async def expire_job(ctx: JobContext, args: dict) -> dict:
@@ -328,56 +215,6 @@ async def expire_job(ctx: JobContext, args: dict) -> dict:
     if result["expired"]:
         await on_decided(ctx.engine.store, ctx.engine, args["proposal_id"])
     return result
-
-
-def _results(store: SqliteStore, run_id: str) -> tuple[DeferredToolResults, dict[str, str]]:
-    """Each pending call's answer: approved, or denied with why."""
-    approvals, branches = {}, {}
-    for r in _rows(store, """
-            SELECT p.id, p.state, p.payload, d.decision, d.note FROM proposals p
-            LEFT JOIN proposal_decisions d ON d.proposal_id = p.id
-            WHERE p.user_id = ? AND json_extract(p.payload, '$.run_id') = ?""", run_id):
-        call = json.loads(r["payload"])["tool_call_id"]
-        if r["decision"] == "approved":
-            approvals[call] = ToolApproved()
-            branches[call] = applier.branch_name(r["id"])
-        elif r["decision"] == "rejected":
-            approvals[call] = ToolDenied(f"The owner rejected this proposal. Their note: {r['note'] or '(none)'}")
-        elif r["state"] == "expired":
-            approvals[call] = ToolDenied("Nobody decided within 7 days, so the proposal expired.")
-        else:
-            approvals[call] = ToolDenied(f"The proposal was not applied ({r['state']}).")
-    return DeferredToolResults(approvals=approvals), branches
-
-
-async def resume(store: SqliteStore, run_id: str, snapshot: SnapshotFiles | None = None) -> dict:
-    row = _rows(store, "SELECT conversation FROM gardener_runs WHERE user_id = ? AND id = ?", run_id)[0]
-    conversation = ConversationTypeAdapter.validate_json(row["conversation"])
-    results, branches = await asyncio.to_thread(_results, store, run_id)
-    deps = Deps(resuming=True, branches=branches, snapshot=snapshot)
-    result = await build_agent(gardener_model()).run(conversation=conversation, deferred_tool_results=results,
-                                                     deps=deps)
-    output = result.output if isinstance(result.output, str) else (
-        "(it asked for more changes; the next daily run may propose them)")
-    return {"conversation": ConversationTypeAdapter.dump_json(result.conversation).decode(), "output": output}
-
-
-def _save_resumed(store: SqliteStore, run_id: str, resumed: dict, now: str) -> None:
-    with store.transaction() as conn:
-        conn.execute("UPDATE gardener_runs SET conversation = ?, output = ?, state = 'resumed', updated_at = ? "
-                     "WHERE user_id = ? AND id = ?", (resumed["conversation"], resumed["output"], now,
-                                                       store.user_id, run_id))
-
-
-async def resume_job(ctx: JobContext, args: dict) -> dict:
-    store, run_id = ctx.engine.store, args["run_id"]
-    state = _rows(store, "SELECT state FROM gardener_runs WHERE user_id = ? AND id = ?", run_id)
-    if not state or state[0]["state"] != "paused":
-        return {"run_id": run_id, "resumed": False}
-    resumed = await ctx.step("resume", lambda: resume(store, run_id), replay_safe=True, output=dict)
-    await ctx.step("save", lambda: asyncio.to_thread(
-        _save_resumed, store, run_id, resumed, ts(ctx.engine.clock())), replay_safe=True)
-    return {"run_id": run_id, "resumed": True}
 
 
 # ── apply ─────────────────────────────────────────────────────────────────────
@@ -453,7 +290,7 @@ def record_measure(store: SqliteStore, proposals: Proposals, proposal_id: str, t
                 "diff": revert["diff"], "base_blob": revert["base_blob"], "reverts": proposal_id, "evidence": [],
                 "rationale": f"Measured worse two weeks after merge, so this reverts proposal {proposal_id}: "
                              f"{result['reason']}",
-            }, f"revert:{proposal_id}", "gardener", now + EXPIRES_AFTER)
+            }, f"revert:{proposal_id}", "synthesizer", now + EXPIRES_AFTER)
 
 
 async def measure_job(ctx: JobContext, args: dict) -> dict:
@@ -487,8 +324,6 @@ async def measure_job(ctx: JobContext, args: dict) -> dict:
 
 
 HANDLERS = {
-    "garden": garden_job,
-    "gardener-resume": resume_job,
     "apply-proposal": apply_job,
     "measure-proposal": measure_job,
     "expire-proposal": expire_job,

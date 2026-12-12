@@ -58,7 +58,7 @@ async def main():
     with patch.dict(os.environ, WISEN_SYNTH_MODEL="api", WISEN_MODEL=model), patch.dict(sys.modules, groq=None):
         report, ready = await doctor.report()
     assert not ready, report
-    assert f"✗ reflection       {model}" in report and f"✗ chat, Gardener   {model}" in report, report
+    assert f"✗ reflection       {model}" in report and f"✗ chat, replay     {model}" in report, report
     assert 'pip install "pydantic-ai-slim[groq]"' in report, report
     assert "`uv tool install wisen --with 'pydantic-ai-slim[groq]'`" in report, report
     assert "`pipx inject wisen 'pydantic-ai-slim[groq]'`" in report, report
@@ -69,7 +69,7 @@ async def main():
     with patch.dict(os.environ, WISEN_SYNTH_MODEL="api", WISEN_MODEL="openai:gpt-4o", OPENAI_API_KEY="test"):
         report, ready = await doctor.report()
     assert ready, report
-    assert "✓ reflection       openai:gpt-4o" in report and "✓ chat, Gardener   openai:gpt-4o" in report, report
+    assert "✓ reflection       openai:gpt-4o" in report and "✓ chat, replay     openai:gpt-4o" in report, report
     print("✓ first run: wisen doctor checks API models and reports missing provider packages")
 
     model = "google-cloud:gemini-2.5-flash"
@@ -80,7 +80,7 @@ async def main():
     ):
         report, ready = await doctor.report()
     assert not ready, report
-    assert f"✗ reflection       {model}" in report and f"✗ chat, Gardener   {model}" in report, report
+    assert f"✗ reflection       {model}" in report and f"✗ chat, replay     {model}" in report, report
     assert report.count(credentials_error) == 2, report
     assert "Traceback" not in report, report
     assert "pipx inject" not in report, report

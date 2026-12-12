@@ -1,40 +1,90 @@
-# The Gardener
+# Harness proposals
 
-The Gardener tends the instructions your coding agents read. After a day's
-synthesis it reads recent reflections and friction, and proposes small changes
-to `CLAUDE.md` files, `AGENTS.md` files and skill files. Nothing else: no repo
-code, no settings, no MCP config. The allow-list is a path check in the
-applier, not a line in a prompt, so a proposal naming any other path is
-refused even after approval.
+The Synthesizer, the model that writes each day's reflection, also proposes
+changes to the instructions your coding agents read. Code checks each proposal.
+The ones that pass wait for your approval, and an approval becomes a git branch
+you merge yourself.
 
-What it proposes is bounded by its instructions and, where the code can
-see it, by a check on each draft:
+This used to be a separate agent, the Gardener. It read only the recent
+frictions, so its edits fitted those frictions and nothing else. The
+Synthesizer sees the whole day and the past reflections, and one agent costs
+less than two. The word "Gardener" now names the part that applies and measures
+a proposal: `wisen gardener list`, the applier, and the `wisen/gardener/`
+branches.
 
-- **Recurring.** The problem must show in the reflections of at least two
-  different days. Each evidence quote names the day it comes from, and a draft
-  with quotes from one day is sent back; one reflection alone makes no run.
-- **General.** Guidance that holds across cases, not a procedure for one
-  situation.
-- **In the right file.** The owner's personal workflow goes in their own
-  files, never in a shared team repo; a rule about one harness's behaviour
-  goes in that harness's instruction file; a rule needed on every turn goes
-  in a `CLAUDE.md`/`AGENTS.md` at the narrowest scope that covers it, and a
-  rule for one kind of task goes in a skill.
-- **Not about wisen itself.** Friction in wisen's own pipeline is a wisen bug,
-  not an instruction for a coding agent.
-- **Not already handled.** The run reads every past proposal with its content
-  (the `past_proposals` tool): one applied is in place unless the problem
-  still recurs after its merge; one rejected comes with your note, so the idea
-  is dropped or moved where the note points; the same change to the same file
-  is refused by the code.
+## What the Synthesizer writes
+
+`harness_proposals` in the reflection holds one item for each friction that
+recurs or hurts. Each item says whether a change would help, and why. "No
+change" is an answer: the reason is one of one-off, best handled case by case,
+already covered by a file, or a wisen bug. An item that wants a change has one
+of three targets:
+
+- **A harness file.** An exact edit to a `CLAUDE.md`, an `AGENTS.md` or a skill
+  file, with the reason the scope of that file fits, and dated evidence.
+  Code turns it into a proposal (below).
+- **The owner.** A change in how you work with your agents: how you word a
+  request, when you step in, what you give up front. It has no file and no
+  branch. The dashboard shows it, and the next night's reflection checks
+  whether it happened (`yesterday_changes`).
+- **The model.** Use a different model or effort setting for one kind of work.
+  It is shown and followed up like an owner change.
+
+The Synthesizer reads the files and the past proposals through three tools:
+
+| Tool | Returns |
+|---|---|
+| `list_instruction_files_loaded` | The files each harness of the day's sessions reads, by project: Claude Code reads `CLAUDE.md`, Codex and opencode read `AGENTS.md`, plus skills. Missing files are marked. On the server, which holds no sessions, every uploaded file. |
+| `read_instruction_file` | The current text of one file. |
+| `list_past_file_proposals` | The past file proposals with what became of them: your rejection note, the merge date, the measured verdict, and the lines changed. |
+
+It also reads past reflections through `list_past_reflections`,
+`search_past_reflections` and `read_past_reflection`; owner and model changes
+are in their `harness_proposals`.
+
+The prompt tells the Synthesizer what each file is for. The home `CLAUDE.md`
+or `AGENTS.md` is read on every turn of every session, so it takes only rules
+that hold for all your work. A repo's file takes only what every task there
+needs, and a shared team repo only what every contributor needs. A skill is
+read for one kind of task, so procedures go there. It also tells the
+Synthesizer how to avoid fitting a change to one case: write the rule behind
+the friction, prefer no change, read the file first, keep it small, and never
+write a rule about wisen's own pipeline. Whether a friction is recurring or
+severe is the model's judgment, stated in `reason`. Code does not count days,
+so a severe problem does not wait for a second day.
+
+## What code checks
+
+Each item that asks for a change is checked completely, before anything is
+stored. An item that fails is dropped and counted by reason in the trace
+(`~/.wisen/synthesizer-traces/`). The reflection still saves.
+
+- **Evidence.** Each quote must be in the reflection of the day it names. For
+  today that is one of the day's key moments, or a quote of the reflection
+  itself. For a past day it is a quote in that day's stored reflection.
+- **For a file edit,** the same checks the Gardener's draft check made: the
+  target is on the allow-list (`CLAUDE.md`, `AGENTS.md` and skill files only,
+  never repo code, settings or MCP config), the old text appears exactly once,
+  the change holds no secret, email address or absolute path, it is not the
+  same change as one proposed before (in any state), and the file has no other
+  open proposal. The allow-list is also checked again by the applier after
+  approval, so a proposal naming any other path is refused even then.
+
+The exact edit lives in the proposal's diff, once. The item kept in the
+reflection has no old or new text.
+
+## From proposal to branch
 
 The loop is propose, approve, apply as a branch, measure weeks later:
 
-1. A proposal carries the diff, a rationale and dated evidence quotes from
-   at least two days. It reaches you in the dashboard's approval inbox when
-   paired, or through `wisen gardener list` when not.
-2. You approve, reject with a note (the note reaches the model on the next
-   run), or let it expire after 7 days.
+1. The synthesis job replays each passing edit against the cases mined from
+   your history (when there are any), then records it as a proposal that
+   carries the diff, a rationale and dated evidence quotes. It reaches you in
+   the dashboard's approval inbox when paired, or through
+   `wisen gardener list` when not. The proposals are recorded before the
+   reflection is saved, so they arrive with the morning reflection.
+2. You approve, reject with a note, or let it expire after 7 days. The note
+   reaches the Synthesizer the next night through `list_past_file_proposals`.
 3. An approval becomes a git branch (`wisen/gardener/<proposal id>`) on your
    laptop. With a server, the approved card then shows the branch's diff and
    a **Push & create PR** button: the laptop pushes that one branch to the
@@ -47,6 +97,8 @@ The loop is propose, approve, apply as a branch, measure weeks later:
 Files outside any repo, such as `~/.claude/CLAUDE.md` and personal skills,
 are tracked in a git repo wisen keeps for them (`~/.wisen/gardener/home.git`),
 so a proposal there is a branch you merge like any other; it has no remote,
-so there is no pull request for it. The design is in
-[plan/cloud-architecture.md](plan/cloud-architecture.md) §5 and the
-measurement side in [plan/eval-loop.md](plan/eval-loop.md).
+so there is no pull request for it. On a paired server in stage B the
+Synthesizer runs on the server and drafts against the file snapshots your
+laptops uploaded; the laptop whose file it is applies the approved change.
+The design is in [plan/cloud-architecture.md](plan/cloud-architecture.md) §5
+and the measurement side in [plan/eval-loop.md](plan/eval-loop.md).

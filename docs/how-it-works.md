@@ -8,8 +8,12 @@ The pipeline is modeled on sleep, and the metaphor is load-bearing:
 - The **Synthesizer** (REM) takes those notes and finds cross-day patterns,
   unexpected connections, and the aha conscious review would miss. Its output
   is the day's reflection: an aha, the frictions, the core questions you are
-  working on, moods, topics and recommendations. Code checks that every quote
-  and turn id in it comes from one of the day's key moments.
+  working on, moods, topics and its harness proposals: for each friction that
+  recurs or hurts, whether a change would help, and what it is (an edit to an
+  instruction file, a change in how you work, or another model). It reads the
+  instruction files and the past proposals through tools. Code checks that
+  every quote and turn id in it comes from one of the day's key moments, and
+  checks every file edit before it becomes a proposal.
 
 ```mermaid
 flowchart LR
@@ -22,7 +26,7 @@ flowchart LR
     S --> M[("SQLite<br/>reflections + chats")]
     M --> C["Chat agent"]
     M --> D["Dashboard"]
-    M --> G["Gardener<br/>proposals as branches"]
+    S --> G["File edits that pass the checks<br/>proposals as branches"]
 ```
 
 ## Local-first by construction
@@ -57,7 +61,7 @@ regardless.
 | `wisen/ingestion/` | pipeline and `NormalizedSession` normalizer |
 | `wisen/synthesis/` | Observer and Synthesizer agents, the `claude-cli` adapter, the synthesis job |
 | `wisen/chat/` | chat agent and grep-first search tools |
-| `wisen/gardener/` | the Gardener agent, allow-list, applier and job loop |
+| `wisen/gardener/` | the allow-list, the draft check, the applier, the branch and PR, and the apply and measure jobs |
 | `wisen/evals/` | case miner, counterfactual replay, metrics |
 | `wisen/egress.py`, `wisen/packets.py`, `wisen/redact.py` | the egress gate and typed packets |
 | `wisen/cloud/`, `wisen/dashboard/` | the optional server and the web app it serves |

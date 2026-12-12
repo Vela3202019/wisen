@@ -55,9 +55,9 @@ Run the `wisen synthesize` command that `doctor` prints. Without a date,
 past 14 days. To read the saved reflection, run `wisen export ./reflections`
 and open `./reflections/YYYY-MM-DD.json` for the date synthesis printed.
 
-The reflection, chat and the Gardener run on your Claude Pro/Max
+The reflection and chat run on your Claude Pro/Max
 subscription at no extra cost when the [`claude`](https://claude.com/claude-code)
-CLI is installed and logged in (chat and the Gardener switch to OpenAI when
+CLI is installed and logged in (chat switches to OpenAI when
 `OPENAI_API_KEY` is set; `wisen doctor` shows which). Prefer an API key? Set `WISEN_SYNTH_MODEL=api`
 and `WISEN_MODEL` (for example `openai:gpt-5.6-terra` with `OPENAI_API_KEY`).
 Providers beyond OpenAI, Google, and Anthropic may need a pydantic-ai extra.
@@ -74,12 +74,13 @@ Then `wisen serve` starts the API and chat on `:8000` (the `[server]` extra:
 - **Eight sources.** Claude Code, Codex, Cursor, opencode, Gemini CLI, Pi,
   generic exports and git commits, read into one session shape.
 - **One reflection a day.** An aha, the frictions, the core questions you are
-  working on, moods, topics and recommendations. Days with nothing new are skipped.
+  working on, moods, topics and the changes worth making to your harness. Days with nothing new are skipped.
 - **Chat that investigates.** Ask "how was my week?" and it searches your
   reflections, transcripts and configs before answering
   ([docs/chat.md](https://github.com/Vela3202019/wisen/blob/main/docs/chat.md)).
-- **The Gardener.** Proposes small changes to your `CLAUDE.md`, `AGENTS.md`
-  and skill files. Each one is a git branch you approve and merge yourself
+- **Harness proposals.** The reflection proposes small changes to your `CLAUDE.md`,
+  `AGENTS.md` and skill files, or a change in how you work with your agents.
+  Each file change is a git branch you approve and merge yourself
   ([docs/gardener.md](https://github.com/Vela3202019/wisen/blob/main/docs/gardener.md)).
 - **Voice chat.** Talk with wisen out loud about your agent history (the `[voice]` extra). The voice agent does not read your Reflections yet.
 - **Your own server, optional.** The dashboard on your phone, push
@@ -103,7 +104,7 @@ claude plugin install wisen@vela
 
 What it adds:
 
-- **At session start**, one line of context when the Gardener has proposals
+- **At session start**, one line of context when proposals to change instruction files are
   waiting or approved branches you have not merged. Nothing when there is
   nothing to say, and nothing when `wisen` is not installed.
 - **`/wisen:proposals`**: the approval inbox in chat. Shows each proposal's
@@ -124,7 +125,7 @@ at the repo root. `claude plugin validate .` checks both.
 - **Reflect.** The Synthesizer turns those notes into the day's reflection,
   stored in SQLite.
 - **Use it.** The chat agent and the dashboard read the reflection; the
-  Gardener turns recurring friction into proposals.
+  reflection proposes changes for the frictions that recur or hurt.
 - **Measure.** Two weeks after you merge a proposal, the eval loop compares
   before and after, and proposes a revert if things got worse.
 
@@ -155,10 +156,12 @@ A real reflection, abridged:
       "title": "150 rephrases across 213 turns",
       "detail": "The agent handled it, but this is a load pattern worth examining.",
       "quote": "…", "evidence_turn_id": "7d30b9e1c5a2f846", "recurring_days": [] } ],
-  "recommendations": [
-    { "target": "workflow",
-      "action": "If you switch models mid-session again, note why in a
-                 one-liner so the pattern becomes analyzable." } ]
+  "harness_proposals": [
+    { "friction": "150 rephrases across 213 turns", "needs_change": true,
+      "reason": "It cost a long session, and the prompts were vague.",
+      "target": "owner",
+      "change": "Give the goal and the test command in the first message of a session.",
+      "evidence": [{ "date": "2026-07-20", "quote": "…" }] } ]
 }
 ```
 
@@ -172,13 +175,13 @@ A real reflection, abridged:
   (what you typed up to 4,000 characters, agent text 1,000, tool output 200; longer
   turns keep their start and end; harness-injected messages are left out), up to 20 config
   files, commit messages, and chat search results. Synthesis defaults to
-  `claude-cli:…`, and chat and the Gardener to `claude-sdk:…` when no API key
+  `claude-cli:…`, and chat to `claude-sdk:…` when no API key
   is set. Both send this to Anthropic under your own Claude account.
   `synth_model = "api"` and an API `model` send it to that provider instead. Voice sends
   your speech to Google's Gemini.
 - **Goes to your own server, if you pair one:** derived results, which can
   quote short pieces of your sessions; in stage B also the Observer's notes
-  and the text of the files the Gardener may edit, never raw transcripts or
+  and the text of the files wisen may change, never raw transcripts or
   tool output. Everything passes one egress gate
   that checks a typed schema, masks secrets and caps text length, and
   `wisen egress` shows what left today.
@@ -210,7 +213,7 @@ use an API key, your provider bills those calls.
 - [Commands and extras](https://github.com/Vela3202019/wisen/blob/main/docs/commands.md)
 - [How it works](https://github.com/Vela3202019/wisen/blob/main/docs/how-it-works.md)
 - [Chat](https://github.com/Vela3202019/wisen/blob/main/docs/chat.md)
-- [The Gardener](https://github.com/Vela3202019/wisen/blob/main/docs/gardener.md)
+- [Harness proposals](https://github.com/Vela3202019/wisen/blob/main/docs/gardener.md)
 - [Your own server](https://github.com/Vela3202019/wisen/blob/main/docs/server.md), with setup details in [deploy/README.md](https://github.com/Vela3202019/wisen/blob/main/deploy/README.md)
 - [What leaves your machine](https://github.com/Vela3202019/wisen/blob/main/docs/privacy.md)
 - [Development](https://github.com/Vela3202019/wisen/blob/main/docs/development.md): project status, tests, upgrading from MongoDB

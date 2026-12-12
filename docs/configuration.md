@@ -12,7 +12,7 @@ The three that matter:
   SDK path blanks it), so a key in your shell never moves it to API billing.
   Prefer an API key? Set `"api"` to run it on `model`, which must then be an
   API model.
-- **`model`** (`WISEN_MODEL`): the chat and Gardener model (a stage-B
+- **`model`** (`WISEN_MODEL`): the chat model, and the one that judges the proposal replay (a stage-B
   server's chat uses `WISEN_CHAT_MODEL` when that is set, and otherwise this
   one). Unset, they run on
   your Claude Pro/Max subscription (`claude-sdk:sonnet`) unless
@@ -24,7 +24,7 @@ The three that matter:
   environment (the Agent SDK merges its environment over yours), so a key in
   your shell never moves it to API billing. It is your own subscription, on
   your own server or machine, over your own history: a stage-B server whose
-  mailbox holds more than one account refuses it for chat, the Gardener and
+  mailbox holds more than one account refuses it for chat, the proposal replay and
   synthesis (even when configured explicitly, `claude-sdk:` in `model` or
   `claude-cli:` in `synth_model`) and needs API models instead. Anthropic does
   not let third-party products offer claude.ai login unless it has approved
@@ -34,8 +34,7 @@ The three that matter:
   `GEMINI_API_KEY` or `GOOGLE_API_KEY`, `deepseek:*` needs `DEEPSEEK_API_KEY`,
   `anthropic:*` needs `ANTHROPIC_API_KEY`. With neither that key nor a
   logged-in CLI, the nightly synthesis still saves the reflection. The
-  Gardener and chat skip with one line saying what to set, and
-  `wisen gardener run <date>` runs that day's Gardener once it is set. Evals
+  chat skips with one line saying what to set. Evals
   (`wisen eval`) always use an API model.
 - **`[paths]`**: where your agents' dot-dirs and git repos live. Point
   `root_dir` at a synced copy to reflect on another machine.

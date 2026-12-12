@@ -12,7 +12,7 @@
                 made since the last one
   3. decisions  recorded in the local proposal table (the server decides; the
                 first decision is kept), signalled to any job waiting on it,
-                and turned into Gardener jobs (apply, resume)
+                and turned into jobs (apply)
   4. jobs       run here, heartbeating the server's lease, then reported back
                 as a job_status packet: the daily synthesis, a measure, and
                 the owner's "Push & create PR" for an applied proposal
@@ -20,16 +20,16 @@
                 pull request's link, and a question asked in Telegram
                 (answered by the chat agent and sent back as an answer packet)
 
-It also runs the laptop's own job engine (the Gardener's jobs and timers) and
-checks applied Gardener branches for merges. Unpaired, `run_local` does only
+It also runs the laptop's own job engine (the proposal jobs and timers) and
+checks applied proposal branches for merges. Unpaired, `run_local` does only
 that: local-only mode.
 
 Stage B (`[cloud].stage = "b"`, WISEN_CLOUD_STAGE; docs/plan/cloud-architecture.md
-§3.2) is this laptop's opt-in to send more: the server synthesizes and runs
-the Gardener, so the laptop keeps it supplied (`dream_up`) with its Observer's
+§3.2) is this laptop's opt-in to send more: the server synthesizes and proposes
+file changes, so the laptop keeps it supplied (`dream_up`) with its Observer's
 notes on today and yesterday (observation packets, refreshed at most every
-OBSERVE_EVERY while sessions come in) and the current text of the files the
-Gardener may edit (config snapshot packets, secret-redacted), and answers its
+OBSERVE_EVERY while sessions come in) and the current text of the files
+wisen may change (config snapshot packets, secret-redacted), and answers its
 'observe' jobs. It no longer uploads reflections (the server makes them), and
 it applies the approved proposals the server drafted from its files.
 
@@ -224,7 +224,7 @@ async def sync_up(client: CloudClient, store: SqliteStore) -> int:
 # ── 1b. stage B: what the server reflects on ──────────────────────────────────
 
 def local_snapshot() -> list[tuple[str, str | None, str]]:
-    """Every file the Gardener may edit, as (target, blob, text). A file whose
+    """Every file wisen may change, as (target, blob, text). A file whose
     redacted text is over the snapshot cap is left out: the server never
     drafts against a cut-short file."""
     from wisen.gardener.git import GitError
@@ -405,7 +405,7 @@ async def dream_up(client: CloudClient, store: SqliteStore) -> None:
 # ── 3. decisions ──────────────────────────────────────────────────────────────
 
 def _record_drafted(store: SqliteStore, proposal_id: str, proposal: dict) -> None:
-    """Keep a copy of a proposal the server's Gardener drafted from this
+    """Keep a copy of a proposal the server's Synthesizer drafted from this
     laptop's files, so the applier can make its branch. It is marked sent, so
     it is never uploaded back."""
     with store.transaction() as conn:
@@ -451,7 +451,7 @@ async def apply_decisions(store: SqliteStore, decisions: list[dict], device_id: 
 # ── 4. device jobs ────────────────────────────────────────────────────────────
 
 async def _synthesize(client: CloudClient, store: SqliteStore, args: dict) -> dict | None:
-    from wisen.synthesis.job import Skipped, garden_day, synthesize_day
+    from wisen.synthesis.job import Skipped, synthesize_day
 
     # The day's one local job (request id daily-synthesis:<date>): a run the
     # laptop already started resumes from its last checkpoint. A day with
@@ -464,15 +464,10 @@ async def _synthesize(client: CloudClient, store: SqliteStore, args: dict) -> di
         return {"skipped": job.reason}
     if job.state != "succeeded":
         raise SynthesisFailed(job.error)
-    # The day's Gardener batch, so it arrives with the morning reflection.
-    garden = await garden_day(args["date"])
-    skipped = None
-    if garden.state != "succeeded":
-        print(f"[worker] gardener failed for {args['date']}: {garden.error}", file=sys.stderr)
-    else:
-        skipped = garden.result.get("skipped")
+    # The job recorded the day's proposals before it saved the reflection, so
+    # they arrive with the morning reflection.
     await sync_up(client, store)
-    return {"skipped": skipped} if skipped else None
+    return None
 
 
 async def _measure(client: CloudClient, store: SqliteStore, args: dict) -> None:
@@ -577,7 +572,7 @@ async def run_device_job(client: CloudClient, store: SqliteStore, job: dict) -> 
 # ── the loop ──────────────────────────────────────────────────────────────────
 
 async def tend(store: SqliteStore, engine: JobEngine) -> None:
-    """Check applied Gardener branches for a merge (which sets the measure timer)."""
+    """Check applied proposal branches for a merge (which sets the measure timer)."""
     from wisen.gardener.applier import detect_merges
 
     moved = await asyncio.to_thread(detect_merges, store, Proposals(store, engine.clock))
@@ -592,7 +587,7 @@ async def drain(engine: JobEngine) -> None:
 
 
 async def run_local(store: SqliteStore) -> None:
-    """Local-only mode: the laptop's job engine (Gardener timers included)
+    """Local-only mode: the laptop's job engine (proposal timers included)
     and merge checks, with no server."""
     engine = get_engine()
     local = asyncio.create_task(engine.run_forever())

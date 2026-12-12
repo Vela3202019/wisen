@@ -8,11 +8,10 @@ CLI to move. What exists today and what is planned is written down in
 
 - [cloud-architecture.md](plan/cloud-architecture.md): the server is
   built in both stages: stage A (local brain, server mailbox) by default, and
-  stage B (the Observer on the laptop, the Synthesizer and the Gardener on
-  the server) with `WISEN_CLOUD_STAGE=b`. Reflection chat on the server is
+  stage B (the Observer on the laptop, the Synthesizer on the server) with `WISEN_CLOUD_STAGE=b`. Reflection chat on the server is
   an API (`POST /api/chat`); the dashboard does not call it yet.
 - [eval-loop.md](plan/eval-loop.md): the case miner, counterfactual
-  replay and the gate that measures whether a Gardener change helped.
+  replay and the gate that measures whether an applied proposal helped.
 
 ## Upgrading from MongoDB
 

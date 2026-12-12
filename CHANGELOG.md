@@ -25,6 +25,23 @@ All notable changes to wisen are recorded here. The format follows
 
 ### Changed
 
+- The Synthesizer proposes the harness changes, and the Gardener agent is gone.
+  `harness_proposals` replaces `recommendations`: one item for each friction
+  that recurs or hurts, with a yes or no and a reason. A change targets a file
+  (an exact edit to a `CLAUDE.md`, `AGENTS.md` or skill file), the owner (a
+  change in how you work) or the model. The Synthesizer reads the instruction
+  files the day's sessions loaded and the past proposals through three new
+  tools. Code checks each item (evidence, allow-list, old text once, no
+  secret, not proposed before, one open proposal per file) and drops what
+  fails; the file edits that pass become proposals, as before. The inbox,
+  `wisen gardener list`, the applier, branch and PR, and the two-week
+  measurement are unchanged. Stored Reflections are converted once, after a
+  backup of the database: each old recommendation becomes an owner item with no
+  evidence.
+- `wisen gardener run` is removed, with the separate Gardener run and its
+  `garden` and `gardener-resume` jobs: the proposals are steps of the synthesis
+  job, recorded before the reflection is saved, so a day whose proposals failed
+  is retried.
 - The Reflection has fewer fields, each with one question: `aha` (the positive
   moment, empty when there was none), `frictions` (new, recurring or resolved,
   with the recurring days), `core_questions` (at most two, tracked across days),

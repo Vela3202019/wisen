@@ -115,14 +115,48 @@ class Topic(BaseModel):
     is_new: bool = Field(description="True when no Reflection of the past 7 days has this topic. Check with the history tools.")
 
 
-class Recommendation(BaseModel):
-    target: Literal["claude-md", "agents-md", "mcp-config", "prompt-style", "workflow"]
-    action: str
-    reason: str
+class ProposalEvidence(BaseModel):
+    date: Annotated[str, StringConstraints(pattern=_DATE)] = Field(description=(
+        "The date (YYYY-MM-DD) of the day that the quote is from: today, or a past day with a Reflection."))
+    quote: str = Field(description=(
+        "Words copied from a quote of that day. For today, copy from a key moment. "
+        "For a past day, copy from a quote in its Reflection. Use … to skip text."))
+
+
+class HarnessProposal(BaseModel):
+    """One friction that the Synthesizer considered, and its answer. Code checks the item
+    (wisen/synthesis/harness.py). It drops an item that fails and counts it in the trace."""
+    friction: str = Field(description="The title of the friction that this item is about.")
+    needs_change: bool = Field(description=(
+        "True when a change can prevent the friction. False when no change can."))
+    reason: str = Field(description=(
+        "One or two sentences. If needs_change is true, say why the friction is recurring or severe, "
+        "and say why the target fits. If it is false, say why: one-off, best handled case by case, "
+        "already covered by a file, or a wisen bug."))
+    target: Literal["file", "owner", "model"] | None = Field(default=None, description=(
+        "Use null when needs_change is false. "
+        "file: an exact edit to one instruction file. "
+        "owner: a change in how the user works with the agents. "
+        "Examples are how they word a request, when they step in, and what they give up front. "
+        "model: use a different model or effort setting for one kind of work."))
+    target_file: str | None = Field(default=None, description=(
+        "Only for target file. The file as <project>:<path>, from list_instruction_files_loaded."))
+    scope_reason: str | None = Field(default=None, description=(
+        "Only for target file. One sentence. Say why the scope of this file fits the rule."))
+    old_text: str | None = Field(default=None, description=(
+        "Only for target file. Text that appears exactly once in the file, copied from read_instruction_file. "
+        "Leave it empty to create a new file. Never put a secret, an email address or an absolute path in it."))
+    new_text: str | None = Field(default=None, description=(
+        "Only for target file. The text that replaces old_text, in the style of the file."))
+    change: str | None = Field(default=None, description=(
+        "Only for target owner or model. One or two sentences. Write what to do, as an instruction. "
+        "Write it so that tomorrow's Reflection can check whether it happened."))
+    evidence: list[ProposalEvidence] = Field(default_factory=list, description=(
+        "Only when needs_change is true. One to three quotes that show the friction, each with its date."))
 
 
 class YesterdayChange(BaseModel):
-    """One recommendation of the day before, and whether the user did it. Code copies it from the observation."""
+    """One owner or model change proposed the day before, and whether the user did it. Code copies it from the observation."""
     change: str
     happened: bool
 
@@ -157,8 +191,8 @@ class DayObservation(BaseModel):
 
     # Delta analysis vs yesterday's Reflection
     friction_observed: list[str]         # friction patterns seen today
-    yesterday_recs_followed: list[str]   # recommendations that appear to have been acted on
-    yesterday_recs_ignored: list[str]    # recommendations not followed
+    yesterday_recs_followed: list[str]   # changes of yesterday that appear to have been acted on
+    yesterday_recs_ignored: list[str]    # changes of yesterday not followed
 
     # Free-form day read (feeds Synthesizer as narrative context)
     day_summary: str
@@ -176,7 +210,8 @@ class MergedText(BaseModel):
 # ── Final output: Reflection ────────────────────────────────────────────────────
 
 class ReflectionDraft(BaseModel):
-    """What the Synthesizer model writes. Code adds the fields it knows (the label and yesterday_changes)."""
+    """What the Synthesizer model writes. Code adds the fields it knows (the label and yesterday_changes) and
+    checks the harness_proposals."""
     date: str
 
     aha: Aha | None = Field(description=(
@@ -192,13 +227,10 @@ class ReflectionDraft(BaseModel):
     agent_mood: MoodSignal = Field(description="How the agents behaved. Use mood_signals_agent and the key moments.")
     topics: list[Topic] = Field(description="The topics of the day. Start from topics_raw. There is no limit on the count.")
     alignment_score: float = Field(ge=0.0, le=1.0, description=_score_description())
-    recommendations: list[Recommendation] = Field(description=(
-        "At most 4. Put the highest-impact change first: it is the experiment for today. "
-        "Write it so that tonight's Reflection can check whether it happened. "
-        "Prefer a change to a harness file (CLAUDE.md line, MCP config, prompt pattern) over a habit. "
-        "Name a file or a behavior, not a principle. Put the condition first: "
-        "If the prompt is vague, add a one-line context block to CLAUDE.md. "
-        "If the user did not follow yesterday's recommendation, say so: Recommended yesterday, not acted on."))
+    harness_proposals: list[HarnessProposal] = Field(description=(
+        "One item for each friction that is recurring or severe. Add an item with needs_change false "
+        "when no change is needed: a no is an answer. Use an empty list when no friction is worth a change. "
+        "Put the item with the best change first: it is the experiment for today."))
 
 
 class Reflection(ReflectionDraft):
@@ -273,9 +305,22 @@ class CloudTopic(Topic):
     topic: Label
 
 
-class CloudRecommendation(Recommendation):
-    action: Text
+class CloudProposalEvidence(ProposalEvidence):
+    date: Date
+    quote: Quote
+
+
+class CloudHarnessProposal(BaseModel):
+    """A harness proposal as it leaves the machine. It has no old_text and no new_text: the exact
+    edit goes in the proposal packet of the file change (wisen/packets.py), not in the Reflection."""
+    friction: Label
+    needs_change: bool
     reason: Text
+    target: Literal["file", "owner", "model"] | None = None
+    target_file: Label | None = None
+    scope_reason: Text | None = None
+    change: Text | None = None
+    evidence: list[CloudProposalEvidence] = Field(default_factory=list, max_length=10)
 
 
 class CloudYesterdayChange(YesterdayChange):
@@ -302,4 +347,4 @@ class CloudReflection(BaseModel):
     topics: list[CloudTopic] = Field(max_length=100)
     alignment_score: float = Field(ge=0.0, le=1.0)
     alignment_label: AlignmentLabel
-    recommendations: list[CloudRecommendation] = Field(max_length=50)
+    harness_proposals: list[CloudHarnessProposal] = Field(max_length=50)

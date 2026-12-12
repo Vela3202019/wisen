@@ -62,7 +62,16 @@ def _reflection() -> dict:
         "topics": [{"topic": "hooks", "weight": 0.8, "is_new": True}],
         "alignment_score": 0.7,
         "alignment_label": "mild-friction",
-        "recommendations": [{"target": "claude-md", "action": "Remove one hook.", "reason": "Duplicate."}],
+        "harness_proposals": [
+            {"friction": "Two hooks", "needs_change": True, "reason": "It ran twice on three days.",
+             "target": "file", "target_file": "demo:CLAUDE.md", "scope_reason": "Every task here registers hooks.",
+             "change": None, "evidence": [{"date": "2026-10-17", "quote": QUOTE}]},
+            {"friction": "Two hooks", "needs_change": True, "reason": "You start the agent before you read the log.",
+             "target": "owner", "target_file": None, "scope_reason": None, "change": "Read the hook log first.",
+             "evidence": [{"date": "2026-10-16", "quote": QUOTE}]},
+            {"friction": "A slow build", "needs_change": False, "reason": "One-off.",
+             "target": None, "target_file": None, "scope_reason": None, "change": None, "evidence": []},
+        ],
     }
 
 
@@ -78,6 +87,9 @@ def _poisoned_doc() -> dict:
     }
     doc["key_moments"] = [{"session_source": "codex", "turn_id": "t1", "quote": "CANARY_KEY_MOMENT_QUOTE", "significance": "x"}]
     doc["user_mood"]["raw_prompt"] = "CANARY_NESTED_EXTRA"
+    # The exact edit of a file proposal lives in the proposal packet, never in the Reflection's packet.
+    doc["harness_proposals"][0]["old_text"] = "CANARY_REMOVED_FIELD"
+    doc["harness_proposals"][0]["new_text"] = "CANARY_REMOVED_FIELD"
     doc["frictions"][0]["raw_turn"] = "CANARY_NESTED_EXTRA"
     # An old stored Reflection still holds the fields the Synthesizer no longer writes.
     doc["tldr"] = ["CANARY_REMOVED_FIELD"]
@@ -90,6 +102,7 @@ def _poisoned_doc() -> dict:
     doc["mind_map_nodes"] = [{"topic": "CANARY_REMOVED_FIELD", "weight": 0.5, "is_new": True}]
     doc["acted_on_recommendations"] = ["CANARY_REMOVED_FIELD"]
     doc["ignored_recommendations"] = ["CANARY_REMOVED_FIELD"]
+    doc["recommendations"] = [{"target": "claude-md", "action": "CANARY_REMOVED_FIELD", "reason": "x"}]
     doc["mind_map_edges"] = [["CANARY_REMOVED_FIELD", "x"]]
     doc["agent_question"] = {"question": "CANARY_REMOVED_FIELD", "evidence": "x"}
     doc["config_diffs"] = [{"file": "CANARY_REMOVED_FIELD", "change_type": "modified", "summary": "x"}]
@@ -141,7 +154,8 @@ def _sensitive_doc() -> dict:
     doc["aha"]["detail"] = f"Set ANTHROPIC_API_KEY={FAKE_KEY} before running {ABS_PATH}; ask {EMAIL}."
     doc["frictions"][0]["quote"] = f"why is {FAKE_KEY} rejected?"
     doc["core_questions"][0]["why_now"] = f"Mail {EMAIL} about {ABS_PATH}."
-    doc["recommendations"][0]["action"] = "Edit /Users/alice/.claude/settings.json"
+    doc["harness_proposals"][1]["change"] = "Edit /Users/alice/.claude/settings.json"
+    doc["harness_proposals"][0]["evidence"][0]["quote"] = f"mail {EMAIL}"
     return doc
 
 
@@ -153,7 +167,8 @@ def test_sensitive_values_never_leave():
     assert "<secret>" in data["aha"]["detail"] and "<email>" in data["aha"]["detail"]
     assert "~/clients/acme/secret_plan.py" in data["aha"]["detail"]
     assert "<secret>" in data["frictions"][0]["quote"] and "<email>" in data["core_questions"][0]["why_now"]
-    assert data["recommendations"][0]["action"] == "Edit ~/.claude/settings.json"
+    assert data["harness_proposals"][1]["change"] == "Edit ~/.claude/settings.json"
+    assert "<email>" in data["harness_proposals"][0]["evidence"][0]["quote"]
     print("✓ egress: fake API key, absolute paths and email are scrubbed")
 
 

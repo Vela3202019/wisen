@@ -1,10 +1,10 @@
 # Self-hosting the wisen server
 
 In stage A (the default) the server is a mailbox: it stores what your laptop
-sends (reflections as result packets, Gardener proposals), holds your
+sends (reflections as result packets, proposals to change instruction files), holds your
 decisions, keeps the daily schedule, and sends Web Push and Telegram
 notifications. It makes no model calls and holds no model API key. In stage
-B it also runs the Synthesizer and the Gardener over the packets your
+B it also runs the Synthesizer, which proposes the file changes, over the packets your
 laptops send, so the morning reflection is made while they sleep; see
 [Stage B](#stage-b-the-server-reflects). Either way raw transcripts never
 reach it, and the laptop only ever connects out to it, with a per-device
@@ -175,13 +175,13 @@ devices and their tokens come back with the data.
 
 ## Stage B: the server reflects
 
-Stage B moves the Synthesizer and the Gardener here
+Stage B moves the Synthesizer here
 (docs/plan/cloud-architecture.md §3.2). The laptops keep the raw history and
 run the Observer; they send its notes (observation packets) and the current
-text of the files the Gardener may edit (config snapshot packets,
+text of the files wisen may change (config snapshot packets,
 secret-redacted). At `--daily-at` the server asks the laptops for fresh notes,
 waits up to 30 minutes, then synthesizes the day from every laptop's notes
-as one reflection, runs the Gardener, and sends one push. Approved changes are
+as one reflection, records the file proposals that pass the checks, and sends one push. Approved changes are
 still applied by the laptop whose file they change.
 
 By default every job runs on your own subscription, on your own server or
@@ -190,34 +190,33 @@ owner's own box, for the owner's own use. A server that serves other people
 must use an API key. wisen holds every per-user job to that, and explicit
 config does not override it: with a single account the jobs default to the
 subscription; adding a second one (`wisen cloud user`) refuses
-`claude-sdk:`/`claude-cli:` for chat, the Gardener and synthesis **even when
-`/etc/wisen/wisen.env` names them**. Then chat and the Gardener need an API
+`claude-sdk:`/`claude-cli:` for chat, the proposal replay and synthesis **even when
+`/etc/wisen/wisen.env` names them**. Then chat needs an API
 model — `WISEN_CHAT_MODEL` (DeepSeek), or `WISEN_MODEL` and its key — and
 synthesis `WISEN_SYNTH_MODEL=api`; the start-up line and `/health` say so
 (the account count, the models, and any refusal). Synthesis runs on
-`claude -p`. The Gardener and chat use
+`claude -p`. Chat uses
 tools, so they run through the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview), which drives the
 same logged-in CLI, with `ANTHROPIC_API_KEY` blanked. Anthropic does not let
 third-party products offer claude.ai login unless it has approved them ([Agent
 SDK policy](https://code.claude.com/docs/en/agent-sdk/overview)). An API key is the alternative: `WISEN_MODEL` and its
-key for the Gardener, DeepSeek for chat (`WISEN_CHAT_MODEL`), and
+key for chat, or DeepSeek for chat (`WISEN_CHAT_MODEL`), and
 `WISEN_SYNTH_MODEL=api` for synthesis. Chat runs on `WISEN_CHAT_MODEL` when it
-is set, and otherwise on the Gardener's own model.
+is set, and otherwise on `WISEN_MODEL`.
 
 What each job needs:
 
 | Job        | Runs on                                        | Needs                                         |
 |------------|------------------------------------------------|-----------------------------------------------|
 | Synthesis  | `claude -p` (`WISEN_SYNTH_MODEL`)              | the CLI logged in for the service's user (step 2) |
-| Chat       | DeepSeek if `WISEN_CHAT_MODEL` is set, else the Gardener's model | `DEEPSEEK_API_KEY`, or whatever the Gardener needs |
-| Gardener   | the subscription, or `WISEN_MODEL` if set      | the same login (single account only), or that provider's API key |
+| Chat       | DeepSeek if `WISEN_CHAT_MODEL` is set, else the subscription, or `WISEN_MODEL` if set | `DEEPSEEK_API_KEY`, or the same login (single account only), or that provider's API key |
 
 1. Upgrade the server first (see above), then add to `/etc/wisen/wisen.env`:
 
    ```bash
    WISEN_CLOUD_STAGE=b
    # That is all for the subscription. To use API keys instead:
-   # WISEN_MODEL=anthropic:claude-sonnet-5   # the Gardener; any pydantic-ai model string
+   # WISEN_MODEL=anthropic:claude-sonnet-5   # chat; any pydantic-ai model string
    # ANTHROPIC_API_KEY=…                     # the key for that provider
    # WISEN_CHAT_MODEL=deepseek-v4-flash      # chat on DeepSeek: the model name
    # DEEPSEEK_API_KEY=…                      # chat's key
@@ -241,11 +240,11 @@ What each job needs:
    - A missing or logged-out CLI fails the day's synthesis job at once, in
      one line naming the problem (`… is not installed` / `… is not logged
      in`), instead of retrying it; install the CLI, run `claude auth login`
-     as the service's user, or set `WISEN_SYNTH_MODEL=api`. The Gardener
-     skips with one line, and chat answers with one line.
+     as the service's user, or set `WISEN_SYNTH_MODEL=api`. Chat
+     answers with one line.
 3. Restart the service. `curl https://<host>/health` shows `"stage": "b"`
    and `"synthesis": "claude-cli"`, and `"model_key": true` only if you set an
-   API key. The start-up line names the Gardener's and chat's models.
+   API key. The start-up line names the chat model.
 4. On each laptop: `[cloud] stage = "b"` in `~/.wisen/config.toml` (or
    `WISEN_CLOUD_STAGE=b` in the worker's environment), then restart
    `wisen worker`. A laptop left on stage A refuses the server's requests for
@@ -263,7 +262,7 @@ the service's cgroup next to the server (~130 MB), so both units set
 **Chat.** `POST /api/chat` (logged in, stage B only) answers questions from
 the server's reflections and streams the answer as server-sent events. It is
 stateless: the caller sends the conversation each turn, and nothing is
-stored. It runs on the Gardener's model, so the reflection text it answers
+stored. It runs on the chat model, so the reflection text it answers
 from (already redacted by the egress gate on the laptop) and the questions
 asked reach Anthropic under your own Claude account when that model is the
 subscription. With `WISEN_CHAT_MODEL` set it runs on DeepSeek instead and they

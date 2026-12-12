@@ -22,7 +22,8 @@ python3 -m tests.test_egress         # cloud export leaks nothing off the allow-
 python3 -m tests.test_store          # SQLite store on a temp file
 python3 -m tests.test_jobs           # job engine + proposal state machine
 python3 -m tests.test_cloud          # server stage A, in-process, fake push + model
-python3 -m tests.test_gardener       # Gardener loop on temp repos with a fake model
+python3 -m tests.test_gardener       # proposal loop (apply, measure, PR) on temp repos
+python3 -m tests.test_harness_proposals  # the Synthesizer's harness tools, checks and job steps; fake models
 python3 -m tests.test_stage_b        # stage B: two laptops, the server reflects; fake models
 python3 -m tests.test_telegram       # Telegram bot against a fake Bot API
 ```

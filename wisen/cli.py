@@ -1,7 +1,7 @@
 """
 wisen command-line interface.
 
-  wisen demo                      a sample reflection and Gardener proposal (no model, no history)
+  wisen demo                      a sample reflection and file proposal (no model, no history)
   wisen doctor                    agent sessions found, model readiness, the command to run next
   wisen synthesize [YYYY-MM-DD] [--force] [--observer-mode full|search]   ingest + synthesize one day (default: yesterday, or
                                   the latest day with sessions in the past two weeks); skipped when the day has no sessions or its reflection
@@ -15,7 +15,7 @@ wisen command-line interface.
                                   metrics, replay, compare)
   wisen worker                    laptop daemon: with a paired server, sync and run its
                                   device jobs (outbound only); unpaired, local jobs only
-  wisen gardener <command>        Gardener proposals: run, list, approve, reject, status, reset
+  wisen gardener <command>        proposals to change instruction files: list, approve, reject, status, reset
   wisen cloud <command>           the server (serve, user, vapid-keys, backup,
                                   restore) and pairing this laptop with one (pair)
 """
@@ -51,7 +51,7 @@ async def _default_day() -> str | None:
 
 
 async def _synthesize(date: str | None, force: bool, observer_mode: str | None = None) -> None:
-    from wisen.synthesis.job import Skipped, garden_day, synthesize_day
+    from wisen.synthesis.job import Skipped, synthesize_day
 
     if date is None and force:
         date = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
@@ -72,13 +72,8 @@ async def _synthesize(date: str | None, force: bool, observer_mode: str | None =
         raise SystemExit(f"synthesis failed: {job.error}")
     took = int((datetime.now(UTC) - started).total_seconds())
     print(f"done in {took // 60}m{took % 60:02d}s — reflection saved for {date}")
-    garden = await garden_day(date)
-    if garden.state != "succeeded":
-        print(f"gardener failed: {garden.error}", file=sys.stderr)
-    elif skipped := garden.result.get("skipped"):
-        print(skipped)
-    elif garden.result["proposals"]:
-        print(f"gardener: {garden.result['proposals']} proposals waiting (wisen gardener list)")
+    if proposals := job.result["proposals"]:
+        print(f"{proposals} proposals waiting (wisen gardener list)")
 
 
 async def _export(out_dir: Path) -> None:
@@ -175,7 +170,7 @@ def _worker(once: bool) -> None:
     if creds is None:
         if once:
             raise SystemExit(f"not paired ({credentials_path()} missing): run wisen cloud pair https://<server>")
-        print("wisen worker: not paired; running local jobs only (Gardener timers, merge checks)")
+        print("wisen worker: not paired; running local jobs only (proposal timers, merge checks)")
         asyncio.run(run_local(get_store()))
         return
     print(f"wisen worker: {creds.url} as device {creds.device_id}")
@@ -240,17 +235,10 @@ async def _gardener(args) -> None:
     from wisen.jobs import get_engine
     from wisen.proposals import IllegalTransition, Proposals
     from wisen.store import get_store
-    from wisen.synthesis.job import garden_day
 
     store, engine = get_store(), get_engine()
     proposals = Proposals(store)
-    if args.gardener_cmd == "run":
-        day = args.date or (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
-        job = await garden_day(day)
-        if job.state != "succeeded":
-            raise SystemExit(f"gardener failed: {job.error}")
-        print(job.result.get("skipped") or f"{job.result['proposals']} proposals from {day}")
-    elif args.gardener_cmd in ("approve", "reject"):
+    if args.gardener_cmd in ("approve", "reject"):
         from wisen.cloud.client import Credentials
 
         if creds := Credentials.load():
@@ -298,7 +286,7 @@ def main() -> None:
     p.add_argument("--version", action="version", version=f"wisen {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("demo", help="a sample reflection and Gardener proposal: no model call, no history read")
+    sub.add_parser("demo", help="a sample reflection and file proposal: no model call, no history read")
     sub.add_parser("doctor", help="agent sessions found, whether the models can run, and what to run next")
 
     sy = sub.add_parser("synthesize", help="ingest + synthesize one day")
@@ -330,13 +318,11 @@ def main() -> None:
     ev = sub.add_parser("eval", help="case-bank commands (mine, list, review, …)")
     ev.add_argument("args", nargs=argparse.REMAINDER)
 
-    wk = sub.add_parser("worker", help="laptop daemon: with a paired server, sync and run its device jobs; unpaired, run only local jobs (Gardener timers, merge checks)")
+    wk = sub.add_parser("worker", help="laptop daemon: with a paired server, sync and run its device jobs; unpaired, run only local jobs (proposal timers, merge checks)")
     wk.add_argument("--once", action="store_true", help="one pass, no waiting (for debugging)")
 
-    gd = sub.add_parser("gardener", help="Gardener proposals (local-only mode's approval inbox)")
+    gd = sub.add_parser("gardener", help="proposals to change instruction files (local-only mode's approval inbox)")
     gs = gd.add_subparsers(dest="gardener_cmd", required=True)
-    c = gs.add_parser("run", help="run the Gardener for a day now (default: yesterday)")
-    c.add_argument("date", nargs="?")
     c = gs.add_parser("list", help="open proposals with their diffs")
     c.add_argument("--all", action="store_true", help="every proposal, in any state")
     c.add_argument("--json", action="store_true", help="machine-readable output (used by the Claude Code plugin)")
@@ -355,7 +341,7 @@ def main() -> None:
     c.add_argument("--dry-run", action="store_true", help="print what would change, change nothing")
     c.add_argument("--db", help="another database file, e.g. the server's (default: this laptop's)")
     c.add_argument("--user", help="with --db: the user id (default: the one user in the file)")
-    c = gs.add_parser("reject", help="reject a proposal; the note reaches the Gardener")
+    c = gs.add_parser("reject", help="reject a proposal; the note reaches the Synthesizer")
     c.add_argument("id")
     c.add_argument("--note", help="why, in your words")
 

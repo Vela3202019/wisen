@@ -243,6 +243,8 @@ MIGRATIONS = [
     """,
     # 7: every stored Reflection in the new shape (wisen/synthesis/legacy.py).
     lambda conn: convert_reflections(conn),
+    # 8: `recommendations` become `harness_proposals` (the same conversion, its second stage).
+    lambda conn: convert_reflections(conn),
 ]
 
 

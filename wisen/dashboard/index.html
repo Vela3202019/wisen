@@ -210,7 +210,12 @@ function renderUsage(u) {
   el.style.display = "block";
 }
 
-// Morning brief: big numbers, then the titles of the aha, the top friction and the top recommendation.
+// What a harness proposal asks for: its change (owner and model), or the file it edits.
+function changeText(h) {
+  return h.change || `Change ${h.target_file}: ${h.scope_reason || h.reason}`;
+}
+
+// Morning brief: big numbers, then the titles of the aha, the top friction and the top change.
 function renderHero(logs) {
   const el = document.getElementById("hero");
   const l = logs[0];
@@ -229,7 +234,7 @@ function renderHero(logs) {
   const titles = [
     l.aha && `✨ ${esc(l.aha.title)}`,
     (l.frictions || [])[0] && `⚠️ ${esc(l.frictions[0].title)}`,
-    (l.recommendations || [])[0] && `🎯 ${esc(l.recommendations[0].action)}`,
+    (l.harness_proposals || []).filter(h => h.needs_change)[0] && `🎯 ${esc(changeText(l.harness_proposals.filter(h => h.needs_change)[0]))}`,
   ].filter(Boolean).map(t => `<li>${t}</li>`).join("");
   el.innerHTML = `<div class="head">
       <span class="date">☀️ ${esc(l.date)}</span>
@@ -772,8 +777,11 @@ function render(l) {
     .map(f => `<li><b>${esc(f.kind)}</b> (${esc(f.status)}) — ${esc(f.title)}. ${esc(f.detail)}${f.quote ? `<br><i style="color:var(--dim)">“${esc(f.quote)}”</i>` : ""}</li>`).join("");
   const questions = (l.core_questions || [])
     .map(q => `<li>${esc(q.question)} <span style="color:var(--dim);font-size:12px">· ${esc(q.status)}, since ${esc(q.first_seen)}</span>${q.why_now ? `<br><i style="color:var(--dim)">${esc(q.why_now)}</i>` : ""}</li>`).join("");
-  const recs = (l.recommendations || [])
-    .map(r => `<li class="rec"><b>${esc(r.target)}</b>: ${esc(r.action)}<br><i style="color:var(--dim)">${esc(r.reason)}</i></li>`).join("");
+  const proposals = (l.harness_proposals || [])
+    .map(h => h.needs_change
+      ? `<li class="rec"><b>${esc(h.target)}</b>: ${esc(changeText(h))}<br><i style="color:var(--dim)">${esc(h.reason)}</i>${
+          (h.evidence || []).map(e => `<br><i style="color:var(--dim)">${esc(e.date)}: “${esc(e.quote)}”</i>`).join("")}</li>`
+      : `<li class="rec"><b>no change</b>${h.friction ? `: ${esc(h.friction)}` : ""}<br><i style="color:var(--dim)">${esc(h.reason)}</i></li>`).join("");
   const loop =
     (l.yesterday_changes || []).map(ch => ch.happened
       ? `<li style="color:var(--aligned)">✓ ${esc(ch.change)}</li>`
@@ -797,7 +805,7 @@ function render(l) {
       <h3>Core questions</h3><ul>${questions || "<li>none</li>"}</ul>
       <h3>Frictions</h3><ul>${frictions || "<li>none</li>"}</ul>
       ${loop ? `<h3>Learning loop</h3><ul style="list-style:none;padding-left:4px">${loop}</ul>` : ""}
-      <h3>Recommendations</h3><ul>${recs || "<li>none</li>"}</ul>
+      <h3>Harness proposals</h3><ul>${proposals || "<li>none</li>"}</ul>
     </div>
   </div>`;
 }

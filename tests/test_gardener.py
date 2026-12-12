@@ -1,18 +1,17 @@
 """
-The Gardener loop (build step 5), on temp git repos, a temp home dir and temp
-SQLite files, with a scripted fake model: no model, no network, and nothing
-outside the temp dir is read or written (git runs with an empty global config).
+The proposal loop after the Synthesizer's proposals (build step 5 of the cloud plan, and plan step 9 of the
+Observer plan), on temp git repos, a temp home dir and temp SQLite files: no model, no network, and
+nothing outside the temp dir is read or written (git runs with an empty global config). The Synthesizer's
+night is stood in for by `garden()`: a draft with `harness_proposals`, the real checks
+(wisen/synthesis/harness.py), the replay and the recording of the proposals.
 
-The step-5 checks (docs/plan/cloud-architecture.md §12):
+The checks (docs/plan/cloud-architecture.md §12):
   - an approved proposal produces exactly one commit on one branch, even if
     the laptop crashes mid-apply or reconnects and hears the decision again
   - a proposal for a disallowed path is refused after approval
-  - a rejection note reaches the next run (the resumed run, and the next
-    day's run)
-  - a proposal needs evidence from two different days, each quote dated; one
-    reflection alone makes no model run
-  - past proposals, with their content, note, merge date and verdict, are a
-    tool the run reads; the same change to the same file is refused
+  - a rejection note reaches the next night (past proposals are a tool the
+    Synthesizer reads); the same change to the same file is refused
+  - a proposal needs evidence that is in the reflection of its day; no day count is made in code
   - a measure job fires after merge and records its result
   - "Push & create PR" pushes only the applied branch to the repo's remote and
     opens one pull request with gh (a fake here), reused on a rerun
@@ -56,15 +55,7 @@ os.environ.update({
 os.environ.pop("GITHUB_TOKEN", None)
 
 import httpx
-from pydantic_ai.messages import (
-    ModelRequest,
-    ModelResponse,
-    RetryPromptPart,
-    TextPart,
-    ToolCallPart,
-    ToolReturnPart,
-    UserPromptPart,
-)
+from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from wisen import jobs as jobs_mod
@@ -76,12 +67,15 @@ from wisen.cloud.server import create_app
 from wisen.evals import runner, verification
 from wisen.evals.cases import Case, ContextTurn, save_case
 from wisen.gardener import applier, loop, publisher
-from wisen.gardener.agent import Deps, build_agent
+from wisen.gardener.drafts import Draft
 from wisen.gardener.git import Repo, diff_paths, one_file_diff
-from wisen.gardener.targets import Refused, allowed, editable_files, resolve
+from wisen.gardener.targets import LocalFiles, Refused, allowed, editable_files, resolve
 from wisen.jobs import LEASE, JobEngine
 from wisen.proposals import IllegalTransition, Proposals
 from wisen.store import SqliteStore
+from wisen.synthesis import harness
+from wisen.synthesis.harness_tools import HarnessTools
+from wisen.synthesis.schema import KeyMoment, ReflectionDraft
 
 # Keep the session and its +20 minute solved-problem commit on the same UTC
 # day, even when the suite runs just before midnight.
@@ -158,59 +152,34 @@ def reflection(date: str) -> dict:
         "frictions": [{"kind": "unclear-prompt", "title": "Test command guessed",
                        "detail": "agents guess the test command", "quote": "how do I run the tests?",
                        "evidence_turn_id": "t1", "status": "new", "recurring_days": []}],
-        "recommendations": [{"target": "claude-md", "action": "Say how to run the tests",
-                             "reason": "agents asked three times"}],
+        "harness_proposals": [],
         "topics": [], "user_mood": mood, "agent_mood": mood,
         "core_questions": [], "yesterday_changes": [],
     }
 
 
-# ── the scripted model ────────────────────────────────────────────────────────
-
-class Script:
-    """A fake model: each run of the Gardener takes the next list of
-    responses. Every request it receives is kept, so a test can read what
-    the model was told."""
-
-    def __init__(self):
-        self.runs: list[list[ModelResponse]] = []
-        self.seen: list[list] = []
-        self._current: list[ModelResponse] = []
-
-    def model(self) -> FunctionModel:
-        def respond(messages: list, info: AgentInfo) -> ModelResponse:
-            self.seen.append(messages)
-            if len([m for m in messages if isinstance(m, ModelResponse)]) == 0 or not self._current:
-                self._current = list(self.runs.pop(0)) if self.runs else [ModelResponse(parts=[TextPart("done")])]
-            return self._current.pop(0)
-        return FunctionModel(respond)
-
-    def prompt_of(self, messages: list) -> str:
-        return "\n".join(p.content for m in messages if isinstance(m, ModelRequest)
-                         for p in m.parts if isinstance(p, UserPromptPart))
-
+# ── the Synthesizer's night, stood in for ────────────────────────────────────
 
 EVIDENCE = [{"date": DAY_BEFORE, "quote": "how do I run the tests?"}, {"date": DAY, "quote": "which test command?"}]
+# What the Observer kept of the day: the quotes today's evidence may use.
+MOMENTS = [KeyMoment(session_source="claude-code", turn_id="t1", quote="which test command?", significance="asked")]
 
 
-def propose(call_id: str, target: str, old: str, new: str, rationale: str = "Agents guess the test command.",
-            evidence: list[dict] = EVIDENCE) -> ToolCallPart:
-    return ToolCallPart("propose_change", {"target": target, "old_text": old, "new_text": new,
-                                           "rationale": rationale, "evidence": evidence},
-                        tool_call_id=call_id)
+def file_item(target: str, old: str, new: str, reason: str = "The friction shows on two days.",
+              evidence: list[dict] = EVIDENCE) -> dict:
+    """One `harness_proposals` item of target file, as the model writes it."""
+    return {"friction": "Test command guessed", "needs_change": True, "reason": reason, "target": "file",
+            "target_file": target, "scope_reason": "Every task here runs the tests.", "old_text": old,
+            "new_text": new, "evidence": evidence}
 
 
-def first_run(script: Script) -> None:
-    script.runs.append([
-        ModelResponse(parts=[ToolCallPart("list_files", {}, tool_call_id="l1"),
-                             ToolCallPart("read_file", {"target": "demo:CLAUDE.md"}, tool_call_id="r1")]),
-        # The allow-list refuses this at draft time; the model gets a retry.
-        ModelResponse(parts=[propose("bad", "demo:src/app.py", "print('hi')", "print('bye')")]),
-        ModelResponse(parts=[
-            propose("c-demo", "demo:CLAUDE.md", "A small demo app.\n", "A small demo app.\n\nRun tests: make test\n"),
-            propose("c-home", "home:.claude/CLAUDE.md", "- Be brief.\n", "- Be brief.\n- Name the test command.\n"),
-        ]),
-    ])
+def first_items() -> list[dict]:
+    return [
+        # The allow-list refuses this one at check time.
+        file_item("demo:src/app.py", "print('hi')", "print('bye')"),
+        file_item("demo:CLAUDE.md", "A small demo app.\n", "A small demo app.\n\nRun tests: make test\n"),
+        file_item("home:.claude/CLAUDE.md", "- Be brief.\n", "- Be brief.\n- Name the test command.\n"),
+    ]
 
 
 # ── setup ─────────────────────────────────────────────────────────────────────
@@ -227,20 +196,18 @@ def world(name: str) -> None:
     (HOME / ".claude" / "CLAUDE.md").write_text(HOME_MD)
 
 
-def _setup(name: str) -> tuple[SqliteStore, JobEngine, Clock, Script]:
+def _setup(name: str) -> tuple[SqliteStore, JobEngine, Clock]:
     os.environ["WISEN_DB_PATH"] = str(_TMP / f"{name}.db")
     store_mod._store = None
     store = store_mod.get_store()
     clock = Clock()
     engine = JobEngine(store, loop.HANDLERS, clock=clock)
     jobs_mod._engine = engine
-    script = Script()
-    loop.gardener_model = script.model
     # Never the real replay runner or the package's case bank (on the owner's
     # machine it holds mined cases, and replaying them runs `claude -p`).
     loop.load_cases = list
     loop.replay_case = no_real_replay
-    return store, engine, clock, script
+    return store, engine, clock
 
 
 async def no_real_replay(case, variant, k):
@@ -252,14 +219,23 @@ async def drain(engine: JobEngine) -> None:
         pass
 
 
-async def garden(store, engine, day: str) -> dict:
-    # The day's reflection and the one before it: evidence must span two days.
-    await store.upsert_reflection(reflection((datetime.fromisoformat(day) - timedelta(days=1)).date().isoformat()))
+async def garden(store, engine, day: str, items: list[dict] | None = None) -> dict:
+    """The Synthesizer's night for `day`: the reflection of the day and the one before it are stored, the
+    model's draft holds `items`, and the steps of the synthesis job run: the day's metrics, the checks,
+    the replay of each draft that passed, the proposals (wisen/synthesis/job.py)."""
+    before = (datetime.fromisoformat(day) - timedelta(days=1)).date().isoformat()
+    await store.upsert_reflection(reflection(before))
     await store.upsert_reflection(reflection(day))
-    job = await engine.enqueue("garden", {"date": day}, request_id=f"garden:{day}")
-    done = await engine.run_until_done(job.id)
-    assert done.state == "succeeded", done.error
-    return done.result
+    # The default evidence is dated by the night it is made on: the day before, and today.
+    items = [{**i, "evidence": [{**EVIDENCE[0], "date": before}, {**EVIDENCE[1], "date": day}]}
+             if i["evidence"] is EVIDENCE else i for i in items or []]
+    draft = ReflectionDraft.model_validate({**reflection(day), "harness_proposals": items})
+    checked = await harness.check(draft, MOMENTS, store, LocalFiles(), day)
+    await asyncio.to_thread(loop.record_metrics, store, day)
+    replays = {d.target: await loop.replay_draft(d) for d in checked.drafts}
+    ids = await asyncio.to_thread(loop.record_proposals, store, Proposals(store, engine.clock), checked.drafts,
+                                  replays, day)
+    return {"proposals": len(ids), "checked": checked}
 
 
 # The gh CLI, faked: every call is logged (args, cwd, stdin) in $GH_LOG; the
@@ -334,28 +310,34 @@ def _rows(store: SqliteStore, sql: str, *params) -> list:
 
 # ── the checks ────────────────────────────────────────────────────────────────
 
-async def check_propose_and_batch(store, engine, clock, script) -> dict:
-    first_run(script)
-    result = await garden(store, engine, DAY)
+async def check_propose_and_batch(store, engine, clock) -> dict:
+    result = await garden(store, engine, DAY, first_items())
     assert result["proposals"] == 2, result
     made = by_target(await Proposals(store).list(states=("proposed",)))
     assert set(made) == {"demo:CLAUDE.md", "home:.claude/CLAUDE.md"}, made
-    # The draft-time allow-list told the model why the code file was refused.
-    retry = [p for m in script.seen[2] for p in getattr(m, "parts", [])
-             if isinstance(p, RetryPromptPart | ToolReturnPart) and p.tool_call_id == "bad"]
-    assert retry and "may not change" in str(retry[0].content), retry
+    # The allow-list refused the code file at check time, and the trace counts it.
+    counts = result["checked"].counts
+    assert counts["considered"] == 3 and counts["dropped_by_reason"] == {"target_refused": 1}, counts
+    assert counts["kept"] == {"file": 2, "owner": 0, "model": 0}, counts
     for p in made.values():
-        assert p.payload["batch"] == DAY and p.payload["run_id"] == result["run_id"]
+        assert p.payload["batch"] == DAY and "run_id" not in p.payload
         # Q10: a proposal expires 7 days after it is made.
         assert datetime.fromisoformat(p.expires_at) == clock.now + timedelta(days=7)
         assert "Replay" in p.payload["eval_summary"]
         assert "human-in-the-loop turns per PR" in p.payload["eval_summary"], p.payload["eval_summary"]
         # Each quote carries the day it comes from, so the owner sees the recurrence.
         assert p.payload["evidence"] == [f"{DAY_BEFORE}: how do I run the tests?", f"{DAY}: which test command?"]
+        assert p.payload["rationale"].startswith("The friction shows on two days. Every task here runs the tests.")
     assert "+Run tests: make test" in made["demo:CLAUDE.md"].payload["diff"]
-    (run,) = _rows(store, "SELECT state FROM gardener_runs WHERE id = ?", result["run_id"])
-    assert run["state"] == "paused"
-    print("✓ gardener: a run pauses on its approval calls; each becomes a 7-day proposal in the day's batch")
+    # The edit is in the proposal's diff once: the item the Reflection keeps has no old or new text.
+    assert all(h.old_text is None and h.new_text is None for h in result["checked"].kept)
+    (event,) = [e for e in await Proposals(store).history(made["demo:CLAUDE.md"].id) if e.to_state == "proposed"]
+    assert event.actor == "synthesizer" and event.request_id.startswith(f"synthesizer:{DAY}:")
+    # A rerun of the same drafts finds its proposals: the request ids name the file and the change.
+    again = await asyncio.to_thread(loop.record_proposals, store, Proposals(store, clock), result["checked"].drafts,
+                                    {}, DAY)
+    assert sorted(again) == sorted(p.id for p in made.values())
+    print("✓ gardener: the checked edits become 7-day proposals in the day's batch; a rerun makes no second one")
     return made
 
 
@@ -543,35 +525,32 @@ async def check_reset(store, engine, clock) -> None:
     print("✓ gardener: a failed proposal can be reset and decided again; its old decision does not replay")
 
 
-async def check_rejection_reaches_next_run(store, engine, clock, script, made) -> None:
+async def check_rejection_reaches_next_run(store, engine, clock, made) -> None:
     proposals = Proposals(store, clock)
     home = made["home:.claude/CLAUDE.md"]
-    script.runs.append([ModelResponse(parts=[TextPart("Noted.")])])   # the resumed run
     await proposals.decide(home.id, "rejected", request_id="tap-home", actor="web:vela", note=NOTE)
     await loop.on_decided(store, engine, home.id)
     await drain(engine)
-    # The resumed run: the denial, with the note, is what the model reads.
-    returns = {p.tool_call_id: p for p in script.seen[-1][-1].parts if isinstance(p, ToolReturnPart)}
-    assert NOTE in returns["c-home"].content and returns["c-home"].outcome == "denied", returns
-    assert "Approved" in returns["c-demo"].content
-    (run,) = _rows(store, "SELECT state, output FROM gardener_runs")
-    assert run["state"] == "resumed" and run["output"] == "Noted."
-    # The next day's run is told too.
-    script.runs.append([ModelResponse(parts=[TextPart("Nothing to change today.")])])
-    nxt = (T0).date().isoformat()
-    await garden(store, engine, nxt)
-    assert NOTE in script.prompt_of(script.seen[-1]), script.prompt_of(script.seen[-1])
-    print("✓ gardener: a rejection note reaches the resumed run and the next day's run")
+    # The next night's Synthesizer reads the note through its tool, with the content and the fate of each proposal.
+    tools = HarnessTools(LocalFiles(), store, None, set())
+    seen = await tools.list_past_file_proposals(10)
+    assert f"rejected; the owner's note: {NOTE}" in seen, seen
+    assert "+- Name the test command." in seen and "rationale: The friction shows on two days." in seen, seen
+    # The same change to the same file is refused by the code, whatever the model read.
+    nxt = T0.date().isoformat()
+    result = await garden(store, engine, nxt, [file_item(
+        "home:.claude/CLAUDE.md", "- Be brief.\n", "- Be brief.\n- Name the test command.\n")])
+    assert result["proposals"] == 0 and result["checked"].counts["dropped_by_reason"] == {"same_change_before": 1}, result
+    print("✓ gardener: a rejection note reaches the next night through the past-proposals tool; the same change is refused")
 
 
-async def check_home_repo(store, engine, clock, script) -> None:
+async def check_home_repo(store, engine, clock) -> None:
     """Q6: a file outside any repo gets a branch in wisen's home repo; the
     owner's merge writes the file."""
     proposals = Proposals(store, clock)
-    script.runs.append([ModelResponse(parts=[
-        propose("c-home2", "home:.claude/CLAUDE.md", "- Be brief.\n", "- Be brief.\n- Run `make test`.\n")])])
     day = (T0 + timedelta(days=1)).date().isoformat()
-    await garden(store, engine, day)
+    await garden(store, engine, day, [file_item(
+        "home:.claude/CLAUDE.md", "- Be brief.\n", "- Be brief.\n- Run `make test`.\n")])
     p = by_target(await proposals.list(states=("proposed",)))["home:.claude/CLAUDE.md"]
     await proposals.decide(p.id, "approved", request_id="tap-home2", actor="web:vela")
     await loop.on_decided(store, engine, p.id)
@@ -622,9 +601,9 @@ async def check_measure_after_merge(store, engine, clock) -> None:
     assert result["before"]["tokens_per_problem"] == 30_000 and result["after"]["tokens_per_problem"] == 20_000
     assert "corrections per 100 user turns 30.0 → 10.0" in m["reason"], m["reason"]
     assert "human-in-the-loop turns per PR n/a → n/a" in m["reason"], m["reason"]   # no PRs, only main
-    # The next run learns the outcome and its reason.
-    prompt = await loop.build_prompt(store, (T0 + timedelta(days=15)).date().isoformat())
-    assert "measured helped: corrections per 100 user turns 30.0 → 10.0" in prompt, prompt
+    # The next night learns the outcome and its reason.
+    seen = await HarnessTools(LocalFiles(), store, None, set()).list_past_file_proposals(10)
+    assert "measured helped: corrections per 100 user turns 30.0 → 10.0" in seen, seen
     print("✓ gardener: a merge sets a 2-week timer; the measure job records helped and keeps the change")
 
 
@@ -656,7 +635,7 @@ async def check_publisher() -> None:
     or a repo without a remote, a gh that is not logged in, a push the
     remote rejects, a branch that moved, a proposal with no branch."""
     world("publish")
-    store, engine, clock, _ = _setup("publish")
+    store, engine, clock = _setup("publish")
     proposals = Proposals(store, clock)
     demo = DEV / "demo"
 
@@ -868,56 +847,57 @@ def check_symlink_targets() -> None:
 
 
 async def check_one_proposal_per_file_per_run() -> None:
-    """Two changes to one file in one run: the second is sent back, so each
+    """Two changes to one file in one night: the second is dropped, so each
     file has at most one open proposal."""
-    edit = lambda cid, old, new: propose(cid, "links:CLAUDE.md", old, new)
-    responses = [ModelResponse(parts=[edit("d1", "A small demo app.\n", "A demo.\n"),
-                                      edit("d2", "# Demo\n", "# The demo\n")])]
-    seen = []
-
-    def respond(messages, info):
-        seen.append(messages)
-        return responses.pop(0)
-
-    deps = Deps(repos={"links": DEV / "links"}, reflection_dates={DAY_BEFORE, DAY})
-    result = await build_agent(FunctionModel(respond)).run("go", deps=deps)
-    assert [c.tool_call_id for c in result.output.approvals] == ["d1"], result.output
-    assert list(deps.drafts) == ["d1"] and "links:CLAUDE.md" in deps.open_targets, deps
-    print("✓ gardener: one run proposes at most one change per file")
+    store, _, _ = _setup("one-per-file")
+    draft = ReflectionDraft.model_validate({**reflection(DAY), "harness_proposals": [
+        file_item("links:CLAUDE.md", "A small demo app.\n", "A demo.\n"),
+        file_item("links:CLAUDE.md", "# Demo\n", "# The demo\n")]})
+    await store.upsert_reflection(reflection(DAY_BEFORE))
+    checked = await harness.check(draft, MOMENTS, store, LocalFiles({"links": DEV / "links"}), DAY)
+    assert [d.target for d in checked.drafts] == ["links:CLAUDE.md"], checked
+    assert checked.counts["dropped_by_reason"] == {"file_has_open_proposal": 1}, checked.counts
+    print("✓ gardener: one night proposes at most one change per file")
 
 
-async def check_recurrence_required() -> None:
-    """Evidence from one day, or dated with a day the prompt did not show, is
-    sent back; nothing is drafted until two days show the problem."""
-    one_day = [{"date": DAY, "quote": "how do I run the tests?"}, {"date": DAY, "quote": "which test command?"}]
-    made_up = [{"date": DAY, "quote": "how do I run the tests?"}, {"date": "2020-01-01", "quote": "tests?"}]
-    responses = [
-        ModelResponse(parts=[propose("one", "links:CLAUDE.md", "A small demo app.\n", "A demo.\n", evidence=one_day)]),
-        ModelResponse(parts=[propose("fake", "links:CLAUDE.md", "A small demo app.\n", "A demo.\n", evidence=made_up)]),
-        ModelResponse(parts=[TextPart("Not yet: it happened on one day only.")]),
-    ]
-    seen = []
+async def check_evidence_and_no_day_count() -> None:
+    """Each quote must be in the reflection of the day it names (today: a key moment). The code does not
+    count days: a severe problem seen once is proposed, and a recurring one with no real quote is not."""
+    store, _, _ = _setup("evidence")
+    await store.upsert_reflection(reflection(DAY_BEFORE))
+    files = LocalFiles({"links": DEV / "links"})
+    edit = lambda evidence: file_item("links:CLAUDE.md", "A small demo app.\n", "A demo.\n", evidence=evidence)
 
-    def respond(messages, info):
-        seen.append(messages)
-        return responses.pop(0)
+    async def run(evidence: list[dict]):
+        draft = ReflectionDraft.model_validate({**reflection(DAY), "harness_proposals": [edit(evidence)]})
+        return await harness.check(draft, MOMENTS, store, files, DAY)
 
-    deps = Deps(repos={"links": DEV / "links"}, reflection_dates={DAY_BEFORE, DAY})
-    result = await build_agent(FunctionModel(respond)).run("go", deps=deps)
-    assert result.output.startswith("Not yet") and not deps.drafts and not deps.open_targets, (result.output, deps)
-    retries = {p.tool_call_id: str(p.content) for m in seen[-1] for p in getattr(m, "parts", [])
-               if isinstance(p, RetryPromptPart | ToolReturnPart)}
-    assert "two different days" in retries["one"] and "2020-01-01" in retries["fake"], retries
-    print("✓ gardener: a proposal needs dated evidence from two different days of the reflections shown")
+    one_day = await run([{"date": DAY, "quote": "which test command?"}])        # one day, no second one needed
+    assert len(one_day.drafts) == 1 and one_day.counts["dropped"] == 0, one_day.counts
+    made_up = await run([{"date": DAY_BEFORE, "quote": "nobody said this"}])
+    other_day = await run([{"date": "2020-01-01", "quote": "how do I run the tests?"}])   # no reflection that day
+    future = await run([{"date": "2099-01-01", "quote": "which test command?"}])
+    today_not_found = await run([{"date": DAY, "quote": "nobody said this today"}])
+    no_evidence = await run([])
+    for result, why in ((made_up, "evidence_not_found"), (other_day, "evidence_not_found"),
+                        (future, "evidence_not_found"), (today_not_found, "evidence_not_found"),
+                        (no_evidence, "no_evidence")):
+        assert not result.drafts and result.counts["dropped_by_reason"] == {why: 1}, result.counts
+    # Today's evidence may also be a quote of the draft Reflection itself (it holds only checked quotes).
+    in_the_draft = await run([{"date": DAY, "quote": "how do I run the tests?"}])
+    assert len(in_the_draft.drafts) == 1, in_the_draft.counts
+    # A past day's quote is found in that day's stored reflection, with … skipping text.
+    past = await run([{"date": DAY_BEFORE, "quote": "how do … tests?"}])
+    assert len(past.drafts) == 1, past.counts
+    print("✓ gardener: evidence must be in the reflection of its day; no day count, so one severe day can propose")
 
 
 async def check_past_proposals() -> None:
-    """The run can read every past proposal with its content: one rejected
-    with a note, one applied and merged at another file. Proposing the
-    rejected change again, at the same place, is refused; the same idea at
-    the file the note points to goes through."""
+    """The Synthesizer reads every past proposal with its content: one rejected with a note, one applied and
+    merged at another file. Proposing the rejected change again, at the same place, is refused; the same
+    idea at the file the note points to goes through."""
     world("history")
-    store, engine, clock, script = _setup("history")
+    store, engine, clock = _setup("history")
     proposals = Proposals(store, clock)
     demo = Repo(DEV / "demo")
     test_line = one_file_diff(demo, "CLAUDE.md", CLAUDE_MD, CLAUDE_MD + "\nRun tests: make test\n")
@@ -934,42 +914,22 @@ async def check_past_proposals() -> None:
     await proposals.transition(merged.id, "approved", "applied", request_id="applied:old-2", actor="apply")
     await proposals.transition(merged.id, "applied", "merged", request_id="merged:old-2", actor="tend")
     merged_on = clock.now.date().isoformat()
-    script.runs.append([
-        ModelResponse(parts=[ToolCallPart("past_proposals", {}, tool_call_id="h1")]),
-        # The rejected change, at the same place: refused by the code, whatever the model read.
-        ModelResponse(parts=[propose("same", "demo:CLAUDE.md", "A small demo app.\n",
-                                     "A small demo app.\n\nRun tests: make test\n")]),
-        # The same idea where the note points.
-        ModelResponse(parts=[propose("moved", "home:.claude/CLAUDE.md", "- Be brief.\n",
-                                     "- Be brief.\n- Run tests with `make test`.\n")]),
-    ])
-    result = await garden(store, engine, DAY)
-    assert result["proposals"] == 1, result
-    (made,) = await proposals.list(states=("proposed",))
-    assert made.target == "home:.claude/CLAUDE.md" and "+- Run tests with `make test`." in made.payload["diff"]
-    parts = {p.tool_call_id: p for m in script.seen[-1] for p in getattr(m, "parts", [])
-             if isinstance(p, RetryPromptPart | ToolReturnPart)}
-    history = parts["h1"].content
+    history = await HarnessTools(LocalFiles(), store, None, set()).list_past_file_proposals(10)
     assert history.index("home:.claude/CLAUDE.md") < history.index("demo:CLAUDE.md"), history   # newest first
     assert "rejected; the owner's note: put this in my home" in history, history
     assert "+Run tests: make test" in history and "rationale: Agents guess the command." in history, history
     assert f"merged {merged_on}" in history and "+- Answer in one line." in history, history
-    assert "already proposed" in parts["same"].content and "rejected" in parts["same"].content, parts["same"]
+    assert (await HarnessTools(LocalFiles(), store, None, set()).list_past_file_proposals(1)).count("\n- ") == 0
+    result = await garden(store, engine, DAY, [
+        # The rejected change, at the same place: refused by the code, whatever the model read.
+        file_item("demo:CLAUDE.md", "A small demo app.\n", "A small demo app.\n\nRun tests: make test\n"),
+        # The same idea where the note points.
+        file_item("home:.claude/CLAUDE.md", "- Be brief.\n", "- Be brief.\n- Run tests with `make test`.\n")])
+    assert result["proposals"] == 1, result
+    assert result["checked"].counts["dropped_by_reason"] == {"same_change_before": 1}, result["checked"].counts
+    (made,) = await proposals.list(states=("proposed",))
+    assert made.target == "home:.claude/CLAUDE.md" and "+- Run tests with `make test`." in made.payload["diff"]
     print("✓ gardener: past proposals are read with their content and fate; the same change again is refused")
-
-
-async def check_one_reflection_no_run() -> None:
-    """The first reflection ever cannot show a problem twice: the garden job
-    records that and makes no model run."""
-    world("first-day")
-    store, engine, _, script = _setup("first-day")
-    await store.upsert_reflection(reflection(DAY))
-    job = await engine.enqueue("garden", {"date": DAY}, request_id=f"garden:{DAY}")
-    done = await engine.run_until_done(job.id)
-    assert done.state == "succeeded" and done.result == {"date": DAY, "proposals": 0,
-                                                         "skipped": "only one reflection so far"}, done
-    assert not script.seen, "the model was called with one reflection"
-    print("✓ gardener: one reflection alone makes no proposal and no model run")
 
 
 def check_verdicts() -> None:
@@ -1045,24 +1005,23 @@ async def check_replay_before_proposal() -> None:
     summary = loop.eval_summary(report, {"tokens_per_problem": 7000.0, "hitl_turns_per_pr": 4.0})
     assert "pass rate 0% → 100%" in summary and "accept rule" in summary and "$0.40" in summary, summary
     assert "7,000 tokens per problem solved, 4 human-in-the-loop turns per PR" in summary, summary
-    # In the Gardener: the draft's cases are those of its project; the fake stands in for the runner.
+    # For a proposal: the draft's cases are those of its project; the fake stands in for the runner.
     for case in cases:
         save_case(case, _TMP / "cases")
     real_load, real_case = loop.load_cases, loop.replay_case
     loop.load_cases, loop.replay_case = (lambda: cases), fake
     try:
-        draft = loop.Draft(tool_call_id="x", target="demo:CLAUDE.md", diff="", base_blob=None, rationale="r",
-                           evidence=[], current=CLAUDE_MD, proposed=CLAUDE_MD + "Run tests: make test\n")
+        draft = Draft(target="demo:CLAUDE.md", diff="", base_blob=None, rationale="r",
+                      evidence=[], current=CLAUDE_MD, proposed=CLAUDE_MD + "Run tests: make test\n")
         assert (await loop.replay_draft(draft))["meets_rule"] is True
     finally:
         loop.load_cases, loop.replay_case = real_load, real_case
     print("✓ replay: proposed vs current plus the clean set, capped per proposal, cost recorded, on the proposal")
 
 
-async def check_a_subscription_alone_gardens() -> None:
-    """No API key and no WISEN_MODEL: the Gardener drafts on the subscription and
-    the replay that runs before a proposal is recorded is judged on that same
-    model, so the day's drafts are stored (only the judge's model changed; the
+async def check_a_subscription_alone_replays() -> None:
+    """No API key and no WISEN_MODEL: the replay that runs before a proposal is recorded is judged
+    on the subscription, so the day's drafts are stored (only the judge's model changed; the
     replay itself still runs `claude -p`, faked here)."""
     from tests.test_claude_cli import _env, _no_config
     from wisen.evals import judge
@@ -1071,7 +1030,7 @@ async def check_a_subscription_alone_gardens() -> None:
 
     real_replay = loop.replay_case
     world("subscription")
-    store, engine, _, script = _setup("subscription")
+    store, engine, _ = _setup("subscription")
     cases = [Case(id="sub1", date=DAY, session_id="s", source_path="x", project_path=str(DEV / "demo"),
                   detector="explicit-correction", context=[ContextTurn(role="user", content="run the tests")],
                   correction="no", behavior_check="Did it guess the test command?", split="eval",
@@ -1081,21 +1040,18 @@ async def check_a_subscription_alone_gardens() -> None:
     def respond(messages: list, info: AgentInfo) -> ModelResponse:
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"repeated": False, "evidence": "x"})])
 
-    real = (loop.load_cases, loop.replay_case, loop.gardener_model, judge.as_model, runner.run_replay,
-            claude_cli.cli_problem)
+    real = (loop.load_cases, loop.replay_case, judge.as_model, runner.run_replay, claude_cli.cli_problem)
     loop.load_cases = lambda: cases
     loop.replay_case = real_replay            # the real one: it goes through the judge
     judge.as_model = lambda name: judged.append(name) or FunctionModel(respond)
     runner.run_replay = lambda *a, **kw: ReplayResult(final_text="done", diff="", tokens=7)
     claude_cli.cli_problem = lambda: None     # the CLI is logged in
     judge._judge.cache_clear()
-    first_run(script)
     try:
         with _no_config(), _env(WISEN_MODEL=None, OPENAI_API_KEY=None):
-            result = await garden(store, engine, DAY)
+            result = await garden(store, engine, DAY, first_items())
     finally:
-        (loop.load_cases, loop.replay_case, loop.gardener_model, judge.as_model, runner.run_replay,
-         claude_cli.cli_problem) = real
+        loop.load_cases, loop.replay_case, judge.as_model, runner.run_replay, claude_cli.cli_problem = real
         judge._judge.cache_clear()
     assert result["proposals"] == 2, result
     assert judged and set(judged) == {"claude-sdk:sonnet"}, judged
@@ -1103,26 +1059,21 @@ async def check_a_subscription_alone_gardens() -> None:
     assert set(made) == {"demo:CLAUDE.md", "home:.claude/CLAUDE.md"}, made
     for p in made.values():
         assert p.payload["replay"] and "pass rate" in p.payload["eval_summary"], p.payload["eval_summary"]
-    print("✓ gardener: with no key, the subscription drafts, is replayed and judged on itself, and the drafts are stored")
+    print("✓ gardener: with no key, the replay is judged on the subscription and the drafts are stored")
 
 
 # ── paired with a server: the batch push, the git states, the measure timer ───
 
 async def check_with_server() -> None:
     world("paired")
-    store, engine, clock, script = _setup("paired")
+    store, engine, clock = _setup("paired")
     server_clock = Clock()
     mailbox = Mailbox(_TMP / "server.db", sender=None, clock=server_clock)
     mailbox.set_user("vela", "correct horse battery")
     app = create_app(mailbox, secure_cookies=False, run_engines=False)
     base = "http://localhost"
-    first_run(script)
-    script.runs.append([ModelResponse(parts=[TextPart("Noted.")])])
-    await store.upsert_reflection(reflection(DAY_BEFORE))
-    await store.upsert_reflection(reflection(DAY))
     await drain(engine)
-    job = await engine.enqueue("garden", {"date": DAY}, request_id=f"garden:{DAY}")
-    await engine.run_until_done(job.id)
+    await garden(store, engine, DAY, first_items())
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base) as http:
         assert (await http.post("/login", json={"user": "vela", "password": "correct horse battery"})).status_code == 200
         code = (await http.post("/api/pairing-codes", json={})).json()["code"]
@@ -1139,8 +1090,7 @@ async def check_with_server() -> None:
         await http.post(f"/api/proposals/{demo}/decision", json={"decision": "approved", "request_id": "tap-00001"})
         await http.post(f"/api/proposals/{home}/decision", json={"decision": "rejected", "request_id": "tap-00002",
                                                                  "note": NOTE})
-        await worker.run(creds, store, http=http, once=True)   # hears both; applies; resumes
-        assert NOTE in json.dumps([str(p) for p in script.seen[-1][-1].parts])
+        await worker.run(creds, store, http=http, once=True)   # hears both; applies
         # A reconnect replays the feed from the start: still one branch, one commit.
         worker._set(store, "decisions_cursor", "0")
         await worker.run(creds, store, http=http, once=True)
@@ -1172,7 +1122,7 @@ async def check_with_server() -> None:
         await worker.run(creds, store, http=http, once=True)
         assert (await mailbox.proposals("vela").get(demo)).state == "kept"
         assert [j.state for j in _jobs(mailbox, "measure")] == ["succeeded"]
-        # The next morning's run records the last two weeks of metrics, which sync up.
+        # The next morning's synthesis records the last two weeks of metrics, which sync up.
         await garden(store, engine, (T0 + timedelta(days=14)).date().isoformat())
         await worker.run(creds, store, http=http, once=True)
         hill = (await http.get("/api/timeline")).json()
@@ -1195,26 +1145,25 @@ async def main():
     check_run_from_subdirectory()
     check_verdicts()
     await check_replay_before_proposal()
-    await check_a_subscription_alone_gardens()
-    store, engine, clock, script = _setup("laptop")
-    made = await check_propose_and_batch(store, engine, clock, script)
+    await check_a_subscription_alone_replays()
+    store, engine, clock = _setup("laptop")
+    made = await check_propose_and_batch(store, engine, clock)
     await check_apply_exactly_once(store, engine, clock, made)
     await check_disallowed_refused(store, engine, clock)
-    await check_rejection_reaches_next_run(store, engine, clock, script, made)
+    await check_rejection_reaches_next_run(store, engine, clock, made)
     await check_measure_after_merge(store, engine, clock)
-    await check_home_repo(store, engine, clock, script)   # merged two weeks later, measured next
+    await check_home_repo(store, engine, clock)   # merged two weeks later, measured next
     await check_worse_drafts_revert(store, engine, clock)
     await check_publisher()
     world("metrics")
     check_problems_solved()
     check_symlink_targets()
     await check_one_proposal_per_file_per_run()
-    await check_recurrence_required()
+    await check_evidence_and_no_day_count()
     await check_past_proposals()
-    await check_one_reflection_no_run()
     await check_with_server()
     world("reset")
-    store, engine, clock, script = _setup("reset")
+    store, engine, clock = _setup("reset")
     await check_reset(store, engine, clock)
     print("\nall gardener tests passed")
 

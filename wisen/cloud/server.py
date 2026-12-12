@@ -36,15 +36,16 @@ Device (Authorization: Bearer <device token>; the laptop only connects out):
 
 Environment (stage A holds no model key: it makes no model calls):
   WISEN_CLOUD_DB            SQLite file (default ~/.wisen/cloud/wisen.db)
-  WISEN_CLOUD_STAGE         a (default) or b: the Synthesizer and Gardener run here over
-                            packets (wisen/cloud/rem.py). Synthesis runs on `claude -p`
+  WISEN_CLOUD_STAGE         a (default) or b: the Synthesizer runs here over
+                            packets (wisen/cloud/rem.py) and proposes the file changes.
+                            Synthesis runs on `claude -p`
                             (WISEN_SYNTH_MODEL, default claude-cli:sonnet; "api" falls back to
-                            WISEN_MODEL); the Gardener runs on the subscription through the
-                            Agent SDK, or on WISEN_MODEL and its key; chat runs on DeepSeek
+                            WISEN_MODEL); chat runs on DeepSeek
                             (WISEN_CHAT_MODEL, DEEPSEEK_API_KEY), or unset, on the
-                            Gardener's model. A mailbox with more than one account gets
-                            neither subscription path: it needs an API model for chat
-                            and the Gardener. /health reports the account count, both
+                            subscription through the Agent SDK or on WISEN_MODEL and its key.
+                            A mailbox with more than one account gets
+                            neither subscription path: it needs an API model for chat.
+                            /health reports the account count, both
                             models and any refusal.
   WISEN_CLOUD_PUBLIC_URL    e.g. https://wisen.example.org; https makes the
                             session cookie Secure, and it is the VAPID contact
@@ -89,7 +90,7 @@ MAX_WAIT = 30.0  # seconds a device poll may hang; under the proxy's timeouts
 LOGIN_WINDOW, LOGIN_TRIES = 15 * 60, 5  # per user id, per process
 # Provider keys the laptop uses. The stage-A server needs none; /health
 # reports whether one is set anyway, so a deploy can prove it has none. A
-# stage-B server needs the key of its WISEN_MODEL (the Gardener) and
+# stage-B server needs the key of its WISEN_MODEL (chat) and
 # DEEPSEEK_API_KEY (chat).
 MODEL_KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "DEEPSEEK_API_KEY")
 
@@ -541,9 +542,9 @@ def from_env(db: Path | None = None, *, run_engines: bool = True) -> FastAPI:
             os.environ["WISEN_SYNTH_MODEL"] = claude_cli.DEFAULT_SYNTH_MODEL
         synth = config.get("model", "synth_model", "WISEN_SYNTH_MODEL", "")
         gardener, chat = llm.agent_model_name(), llm.chat_model()
-        chat_from = "" if chat != gardener else " (WISEN_CHAT_MODEL unset: the Gardener's model)"
+        chat_from = "" if chat != gardener else " (WISEN_CHAT_MODEL unset: WISEN_MODEL's default)"
         # Names only: a key's value is never printed or logged.
-        print(f"wisen cloud: stage B: synthesis on {synth}; the Gardener on {gardener}; chat on {chat}{chat_from}; "
+        print(f"wisen cloud: stage B: synthesis on {synth}; chat on {chat}{chat_from}; "
               f"model keys set: {', '.join(keys) or 'none'}")
         if problem := llm.subscription_refused([synth, gardener, chat]):
             print(f"wisen cloud: {problem}")
