@@ -213,6 +213,9 @@ def _run_job(result, mode="full"):
             return MergedText(mood_signals_user="U", mood_signals_agent="A", commit_drift="D", day_summary="S")
         return _obs(topics_raw=[f"t{len(calls)}"])
 
+    async def no_save(*a):
+        pass
+
     async def fake_search_observe(res, date, yesterday, model):
         calls.append("search")
         return _obs(topics_raw=["searched"])
@@ -221,6 +224,7 @@ def _run_job(result, mode="full"):
     saved = (job.ingest_all, agent.load_history, agent._generate, job.get_model, agent._build_synthesizer_context)
     saved_search, saved_mode = search_observer.observe, os.environ.get("WISEN_OBSERVER_MODE")
     search_observer.observe = fake_search_observe
+    saved_save, job._save_observation = job._save_observation, no_save  # never touch the real store
     os.environ["WISEN_OBSERVER_MODE"] = mode
     job.ingest_all, agent.load_history, agent._generate, job.get_model = ingest, history, fake_generate, lambda: "m"
 
@@ -241,6 +245,7 @@ def _run_job(result, mode="full"):
         job.ingest_all, agent.load_history, agent._generate, job.get_model, _ = saved
         agent.reflect = real_reflect
         search_observer.observe = saved_search
+        job._save_observation = saved_save
         if saved_mode is None:
             os.environ.pop("WISEN_OBSERVER_MODE")
         else:

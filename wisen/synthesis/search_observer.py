@@ -333,9 +333,12 @@ TOOL_SPECS = {
 }
 
 
+SYSTEM_PROMPT = OBSERVER_PROMPT + TOOLS_PROMPT
+
+
 def _prompts(tools: SearchTools) -> tuple[str, str]:
     n = len(tools.sessions)
-    return (OBSERVER_PROMPT + TOOLS_PROMPT,
+    return (SYSTEM_PROMPT,
             f"Observe and analyze {tools.date}.\n\nThe day has {n} session{'' if n == 1 else 's'}.")
 
 
@@ -440,6 +443,12 @@ def _save_trace(date: str, record: dict) -> Path:
     path = TRACE_DIR / f"{date}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.json"
     path.write_text(json.dumps(record, indent=2, default=str))
     return path
+
+
+def latest_trace(date: str) -> dict | None:
+    """The newest saved trace of `date`'s search run, or None."""
+    files = sorted(TRACE_DIR.glob(f"{date}-*.json")) if TRACE_DIR.is_dir() else []
+    return json.loads(files[-1].read_text()) if files else None
 
 
 async def observe(result: IngestResult, date: str, yesterday_doc: dict | None, model: str) -> DayObservation:

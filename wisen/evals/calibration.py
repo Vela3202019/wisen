@@ -205,22 +205,34 @@ async def rejudge(labels: Labels, dataset: str, model: str, votes: int) -> str:
 
 async def sample_turns(labels: Labels, dates: list[str], dataset: str, *, n: int = 300,
                        seed: int = 0) -> dict:
+    from wisen import config
     from wisen.ingestion.pipeline import ingest_all
     from wisen.llm import get_model
-    from wisen.synthesis.agent import observe, turn_id
+    from wisen.synthesis.agent import observe, observer_identity, turn_id
     from wisen.synthesis.claude_cli import is_cli_model, synth_model
     from wisen.synthesis.prompt import OBSERVER_PROMPT
+    from wisen.synthesis.schema import DayObservation
 
     if n < 1:
         raise ValueError("sample size must be positive")
     model = get_model()
     observer_model = synth_model() if is_cli_model() else model
     observer_version = f"{observer_model}/{_id(OBSERVER_PROMPT)}"
-    hits, negatives = [], []
+    mode = config.observer_mode()
+    identity = observer_identity(mode, model)
+    hits, negatives, saved_days, rerun_days = [], [], [], []
     for day in sorted(set(dates)):
         data = await ingest_all(day)
-        history = await labels.store.list_reflections(limit=1, before=day)
-        observation = await observe(data, day, history[0] if history else None, model)
+        row = await labels.store.get_observation(day)
+        if row and (row["mode"], row["model"], row["prompt_hash"]) == (mode, *identity):
+            observation = DayObservation.model_validate(row["observation"])
+            saved_days.append(day)
+            print(f"  {day}: using the saved observation (same mode, model and prompt), no Observer run")
+        else:
+            history = await labels.store.list_reflections(limit=1, before=day)
+            observation = await observe(data, day, history[0] if history else None, model)
+            rerun_days.append(day)
+            print(f"  {day}: no matching saved observation, ran the Observer")
         predictions = {c.turn_id: c.kind for c in observation.turn_corrections}
         for session in data.sessions:
             if session.source == "git" or session.date != day:
@@ -242,6 +254,7 @@ async def sample_turns(labels: Labels, dates: list[str], dataset: str, *, n: int
     sample = hits + _stratified(negatives, ("connector",), max(0, n - len(hits)), seed)
     labels.add("turn", dataset, sample)
     return {"items": len(sample), "heuristic_hits": len(hits), "observer_version": observer_version,
+            "observer_from_saved": saved_days, "observer_rerun": rerun_days,
             "miner_version": miner.normalized_detector_version()}
 
 

@@ -8,6 +8,7 @@ wisen command-line interface.
                                   already covers them, unless --force
   wisen serve [--host] [--port]   run the API server (needs the [server] extra)
   wisen export [dir]              dump reflections from the local store to JSON files
+  wisen observations [date]       list the Observer's saved notes, or print one day's (local only)
   wisen egress [--date] [--list]  show what passed the egress gate today
   wisen migrate-mongo             one-off copy of a pre-SQLite MongoDB into SQLite
   wisen eval <args...>            case-bank commands (mine, list, review,
@@ -86,6 +87,20 @@ async def _export(out_dir: Path) -> None:
 
     count = await export_reflections(get_store(), out_dir)
     print(f"exported {count} reflections to {out_dir}")
+
+
+async def _observations(date: str | None) -> None:
+    from wisen.store import get_store
+
+    store = get_store()
+    if date:
+        row = await store.get_observation(date)
+        if row is None:
+            raise SystemExit(f"no saved observation for {date}")
+        print(json.dumps(row, indent=2))
+        return
+    for row in await store.list_observations():
+        print(f"{row['date']}  {row['mode']}  {row['model']}  chunks={row['chunks']}  saved {row['saved_at']}")
 
 
 def _serve(host: str, port: int, reload: bool) -> None:
@@ -303,6 +318,9 @@ def main() -> None:
     ex = sub.add_parser("export", help="dump reflections to JSON files")
     ex.add_argument("dir", nargs="?", help="output dir (default: paths.export_dir)")
 
+    ob = sub.add_parser("observations", help="the Observer's saved notes (local only): list days, or show one")
+    ob.add_argument("date", nargs="?", help="YYYY-MM-DD: print that day's saved observation as JSON")
+
     eg = sub.add_parser("egress", help="show what passed the egress gate (today by default)")
     eg.add_argument("--date", help="YYYY-MM-DD, local time (default: today)")
     eg.add_argument("--list", action="store_true", help="one line per packet")
@@ -381,6 +399,8 @@ def main() -> None:
     elif args.cmd == "export":
         default_dir = config.get("paths", "export_dir", "WISEN_EXPORT_DIR", "~/.wisen/exports/reflections")
         asyncio.run(_export(Path(args.dir or default_dir).expanduser()))
+    elif args.cmd == "observations":
+        asyncio.run(_observations(args.date))
     elif args.cmd == "egress":
         from wisen import egress
         day = datetime.fromisoformat(args.date).date() if args.date else datetime.now().astimezone().date()

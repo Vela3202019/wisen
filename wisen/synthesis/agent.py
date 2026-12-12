@@ -381,6 +381,16 @@ async def observe(result: IngestResult, date: str, yesterday_doc: dict | None, m
     return observation
 
 
+def observer_identity(mode: str, model: str) -> tuple[str, str]:
+    """(model name, prompt hash) of the Observer that `mode` runs: what a saved
+    observation must match to stand in for a fresh run."""
+    if mode == "search":
+        from wisen.synthesis.search_observer import SYSTEM_PROMPT as prompt
+    else:
+        prompt = OBSERVER_PROMPT
+    return (synth_model() if is_cli_model() else model), sha256(prompt.encode()).hexdigest()[:24]
+
+
 async def observe_part(prompt: str, model: str) -> DayObservation:
     """Stage 1 on one chunk of a big day."""
     return await _generate(OBSERVER_PROMPT, prompt, DayObservation, model)

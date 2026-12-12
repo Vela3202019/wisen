@@ -10,6 +10,7 @@ wisen synthesize [YYYY-MM-DD]   # ingest sessions + write one day's reflection, 
                                 #   (--force: run a day that has no sessions or is already reflected on)
 wisen serve                     # POST /synthesize, GET /reflections, POST /chat (SSE)
 wisen export [dir]              # dump reflections to JSON files
+wisen observations [date]       # the Observer's saved notes (local only): list days, or print one
 wisen egress                    # what passed the egress gate today
 wisen eval <args>               # case bank: mine, list, review, metrics, replay, compare
 wisen gardener list|approve|reject|status|run|reset  # Gardener proposals when not paired
