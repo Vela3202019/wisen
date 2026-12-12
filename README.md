@@ -73,8 +73,8 @@ Then `wisen serve` starts the API and chat on `:8000` (the `[server]` extra:
 
 - **Eight sources.** Claude Code, Codex, Cursor, opencode, Gemini CLI, Pi,
   generic exports and git commits, read into one session shape.
-- **One reflection a day.** Moods, friction points, one insight and
-  recommendations. Days with nothing new are skipped.
+- **One reflection a day.** An aha, the frictions, the core questions you are
+  working on, moods, topics and recommendations. Days with nothing new are skipped.
 - **Chat that investigates.** Ask "how was my week?" and it searches your
   reflections, transcripts and configs before answering
   ([docs/chat.md](https://github.com/Vela3202019/wisen/blob/main/docs/chat.md)).
@@ -123,8 +123,8 @@ at the repo root. `claude plugin validate .` checks both.
   moments: rejections, rephrase storms, hedges.
 - **Reflect.** The Synthesizer turns those notes into the day's reflection,
   stored in SQLite.
-- **Use it.** The chat agent, the dashboard and the voice briefing read the
-  reflection; the Gardener turns recurring friction into proposals.
+- **Use it.** The chat agent and the dashboard read the reflection; the
+  Gardener turns recurring friction into proposals.
 - **Measure.** Two weeks after you merge a proposal, the eval loop compares
   before and after, and proposes a revert if things got worse.
 
@@ -136,19 +136,25 @@ A real reflection, abridged:
 ```jsonc
 // 2026-07-20.json
 {
-  "your_mood":  { "label": "deep-focus",
+  "user_mood":  { "label": "deep-focus",
     "summary": "Determined execution — dispatched 4 bugs, wrote a design doc,
-                reviewed 2 PRs, 5 commits across 5 hours with zero hesitation." },
+                reviewed 2 PRs, 5 commits across 5 hours with zero hesitation.",
+    "quote": "…", "evidence_turn_id": "9c41d07ab2e35f10" },
   "agent_mood": { "label": "confident",
     "summary": "Took ownership without hedging — zero 'I think', zero
-                clarifications across 3 sessions, incl. a 213-turn debug session." },
+                clarifications across 3 sessions, incl. a 213-turn debug session.",
+    "quote": "…", "evidence_turn_id": "e02d6f8a17b94c35" },
   "alignment_score": 0.85,
-  "insight": "The 70% rephrase rate on your end didn't indicate friction — it
-              was tight-ship compression the agent could follow.",
-  "friction_points": [
-    { "type": "unclear-prompt",
-      "description": "150 rephrases across 213 turns. The agent handled it,
-                      but this is a load pattern worth examining." } ],
+  "alignment_label": "aligned",
+  "aha": { "title": "Tight prompts the agent could follow",
+    "detail": "The 70% rephrase rate on your end didn't indicate friction — it
+               was tight-ship compression the agent could follow.",
+    "quote": "…", "evidence_turn_id": "4be7a1c93d02f685" },
+  "frictions": [
+    { "kind": "unclear-prompt", "status": "new",
+      "title": "150 rephrases across 213 turns",
+      "detail": "The agent handled it, but this is a load pattern worth examining.",
+      "quote": "…", "evidence_turn_id": "7d30b9e1c5a2f846", "recurring_days": [] } ],
   "recommendations": [
     { "target": "workflow",
       "action": "If you switch models mid-session again, note why in a

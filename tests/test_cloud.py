@@ -304,7 +304,7 @@ async def check_result_sync_and_push():
             await worker.run(creds, store, http=http, once=True)
             logs = (await browser.get("/api/logs")).json()
             assert [log["date"] for log in logs] == ["2026-10-18"] and logs[0]["device_id"] == creds.device_id
-            assert FAKE_KEY not in json.dumps(logs) and "<secret>" in logs[0]["insight"]
+            assert FAKE_KEY not in json.dumps(logs) and "<secret>" in logs[0]["aha"]["detail"]
             assert await server.run_jobs() == 1
             assert server.sender.sent == [("https://push.example/phone", {
                 "title": "Reflection ready", "body": "2026-10-18 · mild-friction", "url": "/#day-2026-10-18"})]
@@ -317,11 +317,11 @@ async def check_result_sync_and_push():
             assert _log_lines() == sent and await server.run_jobs() == 0
             # A changed reflection is sent once more and pushed once more.
             doc = _reflection("2026-10-18")
-            doc["insight"] = "A new insight."
+            doc["aha"]["detail"] = "A new insight."
             await _upsert(doc)
             await worker.run(creds, store, http=http, once=True)
             assert _log_lines() == sent + 1 and await server.run_jobs() == 1 and len(server.sender.sent) == 2
-            assert (await browser.get("/api/logs")).json()[0]["insight"] == "A new insight."
+            assert (await browser.get("/api/logs")).json()[0]["aha"]["detail"] == "A new insight."
     entry = json.loads(egress.log_path().read_text().splitlines()[-1])
     assert entry["destination"] == "cloud:localhost" and entry["packet_type"] == "result"
     print("✓ cloud: a day's reflection syncs laptop -> server once and triggers one push")
@@ -810,14 +810,14 @@ async def check_rejections():
         packet = {**packet, **changes}
         return {**packet, "packet_id": content_id(packet)}
 
-    unredacted = readdressed(good, insight=f"key {FAKE_KEY}")
+    unredacted = readdressed(good, aha={**good["aha"], "detail": f"key {FAKE_KEY}"})
     cases = {
         "extra field": ({**good, "raw_transcript": "CANARY_REJECTED"}, 422),
         "unknown type": ({**good, "packet_type": "transcript"}, 422),
         "stage B observation": (readdressed(good, packet_type="observation"), 422),
         "unredacted secret": (unredacted, 422),
-        "over its cap": (readdressed(good, synthesis_context="a" * 5000), 422),
-        "wrong packet_id": ({**good, "insight": "tampered"}, 422),
+        "over its cap": (readdressed(good, aha={**good["aha"], "detail": "a" * 5000}), 422),
+        "wrong packet_id": ({**good, "aha": {**good["aha"], "detail": "tampered"}}, 422),
         "another user": (readdressed(good, user_id="mallory"), 409),
         "another device": (readdressed(good, device_id="0" * 32), 409),
     }
@@ -923,8 +923,7 @@ async def check_no_model_key():
 
 # ── the privacy line, end to end ──────────────────────────────────────────────
 
-MOOD = {"label": "iterating", "summary": "small loops", "evidence": "a quote"}
-QUESTION = {"question": "why?", "evidence": "a quote"}
+MOOD = {"label": "iterating", "summary": "small loops", "quote": "a quote", "evidence_turn_id": "t1"}
 
 
 def _fake_model(prompts: list[str]) -> None:
@@ -945,10 +944,11 @@ def _fake_model(prompts: list[str]) -> None:
     async def synthesize(tools, context, model):
         prompts.append(context)
         return ReflectionDraft(
-            date="", mind_map_nodes=[{"topic": "pagination", "weight": 0.8, "is_new": True}],
-            your_mood=MOOD, your_question=QUESTION, agent_mood=MOOD,
-            alignment_score=0.8, alignment_label="aligned", friction_points=[], recommendations=[],
-            friction_deltas=[], synthesis_context="A calm day of API work.",
+            date="", aha={"title": "Calm API day", "detail": "A calm day of API work.",
+                          "quote": "a quote", "evidence_turn_id": "t1"},
+            frictions=[], core_questions=[],
+            user_mood=MOOD, agent_mood=MOOD, topics=[{"topic": "pagination", "weight": 0.8, "is_new": True}],
+            alignment_score=0.8, recommendations=[],
         ), {}
 
     agent._generate = generate

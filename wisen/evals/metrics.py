@@ -57,12 +57,12 @@ def load_reflections(reflection_dir: Path = REFLECTION_DIR) -> dict[str, dict]:
 
 
 def friction_half_life(logs: dict[str, dict]) -> float | None:
-    """Mean days_persisting of frictions marked resolved. None if no data."""
+    """Mean number of recurring days of the frictions marked resolved. None if no data."""
     resolved = [
-        fd.get("days_persisting", 0)
+        len(f.get("recurring_days", []))
         for log in logs.values()
-        for fd in log.get("friction_deltas", [])
-        if fd.get("status") == "resolved"
+        for f in log.get("frictions", [])
+        if f.get("status") == "resolved"
     ]
     return round(sum(resolved) / len(resolved), 2) if resolved else None
 

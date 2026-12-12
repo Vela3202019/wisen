@@ -69,13 +69,11 @@ OBSERVATION = DayObservation(
     key_moments=[], commit_drift="none", friction_observed=[],
     yesterday_recs_followed=[], yesterday_recs_ignored=[], day_summary="a day",
 )
-MOOD = {"label": "iterating", "summary": "small loops", "evidence": "a quote"}
-QUESTION = {"question": "why?", "evidence": "a quote"}
+MOOD = {"label": "iterating", "summary": "small loops", "quote": "a quote", "evidence_turn_id": "t1"}
 REFLECTION = Reflection(
-    date=DATE, mind_map_nodes=[{"topic": "hooks", "weight": 0.8, "is_new": True}],
-    your_mood=MOOD, your_question=QUESTION, agent_mood=MOOD,
-    alignment_score=0.7, alignment_label="mild-friction", friction_points=[], recommendations=[],
-    friction_deltas=[], acted_on_recommendations=[], synthesis_context="ctx",
+    date=DATE, aha=None, frictions=[], core_questions=[], yesterday_changes=[], user_mood=MOOD, agent_mood=MOOD,
+    topics=[{"topic": "hooks", "weight": 0.8, "is_new": True}],
+    alignment_score=0.7, alignment_label="mild-friction", recommendations=[],
 )
 
 

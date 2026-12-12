@@ -190,8 +190,7 @@ def laptop(name: str):
 
 # ── the fake models ───────────────────────────────────────────────────────────
 
-MOOD = {"label": "iterating", "summary": "small loops", "evidence": "a quote"}
-QUESTION = {"question": "why?", "evidence": "a quote"}
+MOOD = {"label": "iterating", "summary": "small loops", "quote": "a quote", "evidence_turn_id": "t1"}
 laptop_prompts: list[str] = []
 server_prompts: list[str] = []
 
@@ -215,11 +214,9 @@ async def synthesize(tools, context, model):
     # The server's Synthesizer echoes its whole context into the reflection.
     server_prompts.append(context)
     return ReflectionDraft(
-        date="", mind_map_nodes=[], your_mood=MOOD, your_question=QUESTION,
-        agent_mood=MOOD, alignment_score=0.6, alignment_label="mild-friction",
-        friction_points=[], recommendations=[{"target": "claude-md", "action": "Name the test command.",
-                                              "reason": "Asked twice."}],
-        friction_deltas=[], synthesis_context=context), {}
+        date="", aha={"title": "Echoed context", "detail": context, "quote": "a quote", "evidence_turn_id": "t1"},
+        frictions=[], core_questions=[], user_mood=MOOD, agent_mood=MOOD, topics=[], alignment_score=0.6,
+        recommendations=[{"target": "claude-md", "action": "Name the test command.", "reason": "Asked twice."}]), {}
 
 
 agent._generate = generate
@@ -264,12 +261,13 @@ class Gardener:
 
 
 def _reflection(day: str) -> dict:
-    return {"date": day, "mind_map_nodes": [], "your_mood": MOOD, "your_question": QUESTION,
+    return {"date": day, "topics": [], "user_mood": MOOD, "core_questions": [],
             "agent_mood": MOOD, "alignment_score": 0.5, "alignment_label": "friction",
-            "friction_points": [], "recommendations": [{"target": "claude-md", "action": "Name the test command.",
-                                                        "reason": "which test command?"}],
-            "friction_deltas": [], "acted_on_recommendations": [],
-            "synthesis_context": "Yesterday: which test command?",
+            "frictions": [], "recommendations": [{"target": "claude-md", "action": "Name the test command.",
+                                                  "reason": "which test command?"}],
+            "yesterday_changes": [],
+            "aha": {"title": "Which test command", "detail": "Yesterday: which test command?",
+                    "quote": "which test command?", "evidence_turn_id": "t1"},
             "synthesized_at": f"{DAY}T07:30:00+00:00"}
 
 
@@ -400,7 +398,7 @@ async def check_reflection_while_asleep():
             await worker.run(creds_b, store, http=http, once=True)
             assert await Proposals(store).get(pid) is None
             # The server's reflection of the day before, the Observer's baseline, kept here.
-            assert (await store.get_reflection(DAY_BEFORE))["synthesis_context"] == "Yesterday: which test command?"
+            assert (await store.get_reflection(DAY_BEFORE))["aha"]["detail"] == "Yesterday: which test command?"
         # Laptop A wakes and applies the change.
         with laptop("laptop-a") as store:
             await worker.run(creds_a, store, http=http, once=True)
@@ -488,7 +486,7 @@ async def check_failed_run_takes_late_notes():
     (synth,) = await asyncio.to_thread(_jobs, server, "synthesize")
     assert synth.state == "succeeded", synth
     assert "tidy the release notes" in server_prompts[-1] and "profile the slow report query" in server_prompts[-1]
-    assert "profile the slow report query" in (await browser.get("/api/logs")).json()[0]["synthesis_context"]
+    assert "profile the slow report query" in (await browser.get("/api/logs")).json()[0]["aha"]["detail"]
     await browser.aclose()
     print("✓ stage B: a failed run that runs again takes in the notes sent since")
 
@@ -540,7 +538,7 @@ async def check_notes_during_run():
     assert synth.state == "succeeded" and len(server_prompts) == 2, (synth, len(server_prompts))
     assert "rename the billing module" in server_prompts[-1] and "cache the dashboard query" in server_prompts[-1]
     log = next(r for r in (await browser.get("/api/logs")).json() if r["date"] == DAY)
-    assert "cache the dashboard query" in log["synthesis_context"], log
+    assert "cache the dashboard query" in log["aha"]["detail"], log
     assert "cache the dashboard query" in "\n".join(gardener.seen), "the Gardener read F's notes only"
     assert synth.result["proposals"] == 1, synth.result
     assert [s["title"] for s in server.sender.sent].count("Reflection ready") == 1, server.sender.sent
@@ -646,7 +644,7 @@ async def check_chat():
         if isinstance(messages[-1].parts[-1], ToolReturnPart):
             yield f"You were told: {seen[-1][-300:]}"
         else:
-            yield {0: DeltaToolCall("read_past_reflection", json.dumps({"date": DAY_BEFORE, "fields": ["synthesis_context"]}), tool_call_id="g1")}
+            yield {0: DeltaToolCall("read_past_reflection", json.dumps({"date": DAY_BEFORE, "fields": ["aha"]}), tool_call_id="g1")}
 
     events = []
     os.environ.update({"WISEN_CHAT_MODEL": "deepseek-v4-flash", "DEEPSEEK_API_KEY": "fake-deepseek-key"})

@@ -9,7 +9,7 @@ read and format it, no model is involved:
 
   list_past_reflections(before_date, limit)
       one line per past day, newest first: date, alignment score and label, the
-      two mood labels, tldr bullets, topics (the `topic` of each mind_map_node)
+      two mood labels, the aha title, the friction titles with their status, topics
   search_past_reflections(text)
       one line per field that contains `text`, newest first, up to HIT_CAP:
       date, field path, a snippet around the match
@@ -19,8 +19,9 @@ read and format it, no model is involved:
 The one difference between agents is the date limit, `before`: the Synthesizer
 gets the day it reflects on, and reads only days before it, so re-running an old
 day never shows it its own future. Chat gets None and reads every day, the latest
-included. An old day that lacks a field (`tldr`, for one) returns the field's
-default, which is empty.
+included. A day that lacks a field returns the field's default, which is empty.
+Stored Reflections of the old shape were converted once (wisen/synthesis/legacy.py),
+so every day has the same fields.
 """
 import json
 import re
@@ -57,6 +58,14 @@ def _leaves(value, path: str):
             yield from _leaves(v, f"{path}[{i}]")
 
 
+def _day_line(d: dict) -> str:
+    frictions = " / ".join(f"{f['title']} ({f['status']})" for f in d.get("frictions") or []) or "none"
+    return (f"{d['date']} {d.get('alignment_score')} {d.get('alignment_label')} | "
+            f"moods: you {(d.get('user_mood') or {}).get('label')}, agent {(d.get('agent_mood') or {}).get('label')} | "
+            f"aha: {(d.get('aha') or {}).get('title', 'none')} | frictions: {frictions} | "
+            f"topics: {', '.join(n['topic'] for n in d.get('topics') or [])}")
+
+
 class ReflectionTools:
     """The three tools over one store. `before` is the date limit: only days
     strictly before it are readable; None means every day."""
@@ -82,13 +91,7 @@ class ReflectionTools:
         if not isinstance(limit, int) or not 1 <= limit <= LIST_CAP:
             raise ToolError(f"limit must be a whole number from 1 to {LIST_CAP}")
         docs = await self.store.list_reflections(limit=limit, before=before)
-        lines = [
-            f"{d['date']} {d.get('alignment_score')} {d.get('alignment_label')} | "
-            f"moods: you {(d.get('your_mood') or {}).get('label')}, agent {(d.get('agent_mood') or {}).get('label')} | "
-            f"tldr: {' / '.join(d.get('tldr') or [])} | "
-            f"topics: {', '.join(n['topic'] for n in d.get('mind_map_nodes') or [])}"
-            for d in docs
-        ]
+        lines = [_day_line(d) for d in docs]
         return "\n".join(lines) or (f"no reflection before {before}" if before else "no reflection")
 
     # ── search_past_reflections ──
@@ -131,7 +134,7 @@ class ReflectionTools:
         for name in fields:
             if name in doc:
                 out[name] = doc[name]
-            else:                                   # an old day: the field's default (empty), as a stored doc loads
+            else:                                   # a field the day lacks: its default (empty)
                 info = Reflection.model_fields[name]
                 out[name] = None if info.is_required() else info.get_default(call_default_factory=True)
         return json.dumps(out, ensure_ascii=False, indent=1)
@@ -158,8 +161,8 @@ def tool_specs(limited: bool) -> dict:
     cap = " Only days before the day you reflect on." if limited else ""
     return {
         "list_past_reflections": (
-            ("One line per past day, newest first: date, alignment score and label, the two mood labels, "
-             "tldr bullets, topics." + cap), {
+            ("One line per past day, newest first. Each line holds: date, alignment score and label, "
+             "the two mood labels, aha title, friction titles with status, topics." + cap), {
                 "type": "object", "properties": {
                     "before_date": {"type": "string", "description":
                                     "YYYY-MM-DD: only days strictly earlier" + ("" if limited else "; leave out for the latest days")},
@@ -170,7 +173,7 @@ def tool_specs(limited: bool) -> dict:
              f"matching field, newest first, up to {HIT_CAP}: date, field, a snippet." + cap), {
                 "type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}),
         "read_past_reflection": (
-            ("The named fields of one past day's Reflection, as JSON. An old day can lack a field: it comes back "
+            ("The named fields of one past day's Reflection, as JSON. A field that the day lacks comes back "
              "empty."), {
                 "type": "object", "properties": {
                     "date": {"type": "string", "description": "YYYY-MM-DD" + (", before the day you reflect on" if limited else "")},

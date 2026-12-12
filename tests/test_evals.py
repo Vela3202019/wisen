@@ -137,10 +137,10 @@ def test_metrics():
         assert day["by_detector"] == {"explicit-correction": 1}
 
     logs = {
-        "2026-07-01": {"friction_deltas": [
-            {"status": "resolved", "days_persisting": 2},
-            {"status": "persisting", "days_persisting": 5},
-            {"status": "resolved", "days_persisting": 4},
+        "2026-07-01": {"frictions": [
+            {"status": "resolved", "recurring_days": ["2026-06-29", "2026-06-30"]},
+            {"status": "recurring", "recurring_days": ["a", "b", "c", "d", "e"]},
+            {"status": "resolved", "recurring_days": ["a", "b", "c", "d"]},
         ]},
     }
     assert friction_half_life(logs) == 3.0

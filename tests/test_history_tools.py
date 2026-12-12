@@ -24,20 +24,25 @@ from wisen.synthesis.schema import (
 )
 
 DATE = "2026-12-10"
-MOOD = {"label": "iterating", "summary": "small loops", "evidence": "a quote"}
-QUESTION = {"question": "why?", "evidence": "a quote"}
-REMOVED = ("mind_map_edges", "agent_question", "config_diffs", "model_usage", "seven_day_pattern")
+QUOTE = "how do I run the tests?"
+MOOD = {"label": "iterating", "summary": "small loops", "quote": QUOTE, "evidence_turn_id": "t1"}
+QUESTION = {"question": "why?", "why_now": "asked twice", "first_seen": "2026-12-01", "status": "continuing",
+            "quote": QUOTE, "evidence_turn_id": "t1"}
+REMOVED = ("tldr", "synthesis_context", "insight", "your_question", "friction_points", "friction_deltas",
+           "acted_on_recommendations", "ignored_recommendations", "mind_map_nodes", "your_mood",
+           "mind_map_edges", "agent_question", "config_diffs", "model_usage", "seven_day_pattern")
 
 
 def _doc(day: str, score=0.5, label="friction", topics=("hooks",), friction="agents guess the test command", **extra):
     doc = {
-        "date": day, "mind_map_nodes": [{"topic": t, "weight": 0.5, "is_new": False} for t in topics],
-        "your_mood": MOOD, "your_question": QUESTION, "agent_mood": MOOD, "insight": "keep it short",
-        "tldr": ["✅ one", "⚠️ two", "🎯 three"], "alignment_score": score, "alignment_label": label,
-        "friction_points": [{"type": "unclear-prompt", "description": friction, "evidence": "how do I run the tests?"}],
+        "date": day, "topics": [{"topic": t, "weight": 0.5, "is_new": False} for t in topics],
+        "user_mood": MOOD, "core_questions": [QUESTION], "agent_mood": MOOD,
+        "aha": {"title": "Keep it short", "detail": "keep it short", "quote": QUOTE, "evidence_turn_id": "t1"},
+        "alignment_score": score, "alignment_label": label,
+        "frictions": [{"kind": "unclear-prompt", "title": "Test command guessed", "detail": friction,
+                       "quote": QUOTE, "evidence_turn_id": "t1", "status": "new", "recurring_days": []}],
         "recommendations": [{"target": "claude-md", "action": "Name the test command.", "reason": "asked twice"}],
-        "friction_deltas": [], "acted_on_recommendations": [], "ignored_recommendations": [],
-        "synthesis_context": "a day",
+        "yesterday_changes": [],
     }
     doc.update(extra)
     return doc
@@ -48,16 +53,6 @@ def _store(*docs):
     for d in docs:
         asyncio.run(store.upsert_reflection(d))
     return store
-
-
-def _old_doc(day):
-    """A day written before today's schema: no tldr, and the five removed fields still in it."""
-    doc = _doc(day, score=0.3, label="misaligned")
-    del doc["tldr"], doc["ignored_recommendations"]
-    doc["mind_map_edges"] = [["a", "b"]]
-    doc["agent_question"] = QUESTION
-    doc["config_diffs"], doc["model_usage"], doc["seven_day_pattern"] = [], [], []
-    return doc
 
 
 def _tools(*docs, date=DATE):
@@ -72,7 +67,8 @@ def test_list_past_reflections_one_line_per_day_newest_first():
     t = _tools(_doc("2026-12-07"), _doc("2026-12-08", score=0.9, label="aligned", topics=("a", "b")), _doc("2026-12-09"))
     out = run(t, "list_past_reflections", before_date=DATE, limit=2).splitlines()
     assert len(out) == 2 and out[0].startswith("2026-12-09 ") and out[1].startswith("2026-12-08 0.9 aligned")
-    assert "moods: you iterating, agent iterating | tldr: ✅ one / ⚠️ two / 🎯 three" in out[1] and out[1].endswith("topics: a, b")
+    assert ("moods: you iterating, agent iterating | aha: Keep it short | "
+            "frictions: Test command guessed (new) | ") in out[1] and out[1].endswith("topics: a, b")
     assert run(t, "list_past_reflections", before_date="2026-12-08", limit=5).startswith("2026-12-07 ")
     print("✓ list_past_reflections: one line per day, newest first, before_date and limit respected")
 
@@ -80,39 +76,41 @@ def test_list_past_reflections_one_line_per_day_newest_first():
 def test_only_days_before_the_day_are_visible():
     t = _tools(_doc("2026-12-09"), _doc(DATE), _doc("2026-12-11"))
     assert run(t, "list_past_reflections", before_date="2027-01-01", limit=10).count("\n") == 0
-    assert run(t, "read_past_reflection", date=DATE, fields=["insight"]).startswith("error: date must be before")
-    assert run(t, "read_past_reflection", date="2026-12-11", fields=["insight"]).startswith("error:")
+    assert run(t, "read_past_reflection", date=DATE, fields=["aha"]).startswith("error: date must be before")
+    assert run(t, "read_past_reflection", date="2026-12-11", fields=["aha"]).startswith("error:")
     assert "2026-12-11" not in run(t, "search_past_reflections", text="keep it short")
     assert DATE not in run(t, "search_past_reflections", text="keep it short")
     print("✓ tools: the day itself and later days are never returned, even when asked for")
 
 
-def test_old_day_without_tldr_lists_and_reads_empty():
-    t = _tools(_old_doc("2026-12-09"))
+def test_a_day_that_lacks_a_field_reads_empty():
+    doc = _doc("2026-12-09")
+    del doc["aha"], doc["yesterday_changes"]
+    t = _tools(doc)
     line = run(t, "list_past_reflections", before_date=DATE, limit=3)
-    assert line.startswith("2026-12-09 0.3 misaligned | moods: you iterating, agent iterating | tldr:  | topics: hooks"), line
-    out = json.loads(run(t, "read_past_reflection", date="2026-12-09", fields=["tldr", "ignored_recommendations", "insight"]))
-    assert out == {"date": "2026-12-09", "tldr": [], "ignored_recommendations": [], "insight": "keep it short"}
-    print("✓ an old day without tldr loads: empty tldr, no failure")
+    assert "aha: none |" in line, line
+    out = json.loads(run(t, "read_past_reflection", date="2026-12-09", fields=["aha", "yesterday_changes"]))
+    assert out == {"date": "2026-12-09", "aha": None, "yesterday_changes": None}
+    print("✓ a day that lacks a field lists and reads empty, no failure")
 
 
 def test_removed_fields_cannot_be_read_or_searched():
-    t = _tools(_old_doc("2026-12-09"))
+    t = _tools(_doc("2026-12-09"))
     assert not set(REMOVED) & set(READABLE_FIELDS) and "date" not in READABLE_FIELDS
     assert run(t, "read_past_reflection", date="2026-12-09", fields=["mind_map_edges"]).startswith("error: unknown fields")
     t2 = _tools(_doc("2026-12-09", mind_map_edges=[["CANARY_EDGE", "x"]], config_diffs=[{"file": "CANARY_EDGE"}]))
     assert run(t2, "search_past_reflections", text="CANARY_EDGE") == "no match"
-    print("✓ the five removed fields are not offered by any tool, though an old document holds them")
+    print("✓ the removed fields are not offered by any tool, though a document may still hold them")
 
 
 def test_read_past_reflection_named_fields_and_errors():
     t = _tools(_doc("2026-12-09"))
-    out = json.loads(run(t, "read_past_reflection", date="2026-12-09", fields=["friction_points", "recommendations"]))
-    assert set(out) == {"date", "friction_points", "recommendations"}
-    assert out["friction_points"][0]["description"] == "agents guess the test command"
+    out = json.loads(run(t, "read_past_reflection", date="2026-12-09", fields=["frictions", "recommendations"]))
+    assert set(out) == {"date", "frictions", "recommendations"}
+    assert out["frictions"][0]["detail"] == "agents guess the test command"
     assert t.days_read == {"2026-12-09"}
-    for args, text in [({"date": "2026-12-01", "fields": ["insight"]}, "no reflection for 2026-12-01"),
-                       ({"date": "soon", "fields": ["insight"]}, "must be a date"),
+    for args, text in [({"date": "2026-12-01", "fields": ["aha"]}, "no reflection for 2026-12-01"),
+                       ({"date": "soon", "fields": ["aha"]}, "must be a date"),
                        ({"date": "2026-12-09", "fields": []}, "fields must be a list"),
                        ({"date": "2026-12-09", "fields": ["nope"]}, "unknown fields")]:
         assert text in run(t, "read_past_reflection", **args), args
@@ -124,7 +122,7 @@ def test_search_past_reflections_hits_snippets_and_cap():
     t = _tools(_doc("2026-12-07", friction="the Flaky login test again"), _doc("2026-12-08"), _doc("2026-12-09", friction="flaky login"))
     out = run(t, "search_past_reflections", text="FLAKY login").splitlines()
     assert [h.split()[0] for h in out] == ["2026-12-09", "2026-12-07"]
-    assert out[0].startswith("2026-12-09 friction_points[0].description: flaky login")
+    assert out[0].startswith("2026-12-09 frictions[0].detail: flaky login")
     assert run(t, "search_past_reflections", text="no such thing") == "no match"
     assert run(t, "search_past_reflections", text="").startswith("error:")
     many = _tools(*[_doc(f"2026-11-{d:02d}") for d in range(1, 29)], date="2026-12-01")
@@ -140,28 +138,28 @@ def test_limit_is_checked():
     print("✓ list_past_reflections: bad limit or date answered as text")
 
 
-def test_reflection_schema_drops_five_fields_but_loads_old_documents():
+def test_reflection_schema_has_only_the_new_fields():
     for f in REMOVED:
         assert f not in Reflection.model_fields and f not in CloudReflection.model_fields and f not in ReflectionDraft.model_fields
-    assert "acted_on_recommendations" in Reflection.model_fields and "ignored_recommendations" in CloudReflection.model_fields
-    assert "acted_on_recommendations" not in ReflectionDraft.model_fields and "ignored_recommendations" not in ReflectionDraft.model_fields
-    old = Reflection.model_validate(_old_doc("2026-12-09"))
-    assert old.tldr == [] and old.ignored_recommendations == []
-    assert CloudReflection.model_validate(_old_doc("2026-12-09")).date == "2026-12-09"
-    print("✓ schema: five fields gone, the model's output type drops the copied two, old documents still load")
+    assert {"alignment_label", "yesterday_changes"} <= set(Reflection.model_fields)
+    assert not {"alignment_label", "yesterday_changes"} & set(ReflectionDraft.model_fields)
+    assert {"alignment_label", "yesterday_changes"} <= set(CloudReflection.model_fields)
+    assert set(READABLE_FIELDS) == set(Reflection.model_fields) - {"date"}
+    print("✓ schema: the new fields only; the model's output type leaves out the two that code sets")
 
 
 # ── the Synthesizer step, with the model faked ──
 
 OBS = DayObservation.model_validate({
-    "mood_signals_user": "terse", "mood_signals_agent": "careful", "topics_raw": ["hooks"], "key_moments": [],
+    "mood_signals_user": "terse", "mood_signals_agent": "careful", "topics_raw": ["hooks"],
+    "key_moments": [{"session_source": "claude-code", "turn_id": "t1", "quote": QUOTE + " Again.", "significance": "asked twice"}],
     "commit_drift": "none", "config_changes_observed": [], "friction_observed": [], "model_usage_observed": [],
     "yesterday_recs_followed": ["Name the test command."], "yesterday_recs_ignored": ["Pin the Python version."],
     "day_summary": "calm"})
 DRAFT = ReflectionDraft.model_validate(_doc(DATE))
 
 
-def test_context_holds_only_today_and_reflect_fills_the_copied_fields():
+def test_context_holds_only_today_and_reflect_sets_the_code_fields():
     facts_ = facts.DayFacts(date=DATE, sessions=[], repos=[], tools={}, skills={}, models_by_agent={}, config_changes=[],
                             configs_without_history=0)
     context = agent._build_synthesizer_context(OBS, facts_)
@@ -173,7 +171,7 @@ def test_context_holds_only_today_and_reflect_fills_the_copied_fields():
     async def fake(tools, ctx, model):
         seen["context"] = ctx
         await tools.call("list_past_reflections", {"before_date": DATE, "limit": 3})
-        await tools.call("read_past_reflection", {"date": "2026-12-09", "fields": ["friction_points"]})
+        await tools.call("read_past_reflection", {"date": "2026-12-09", "fields": ["frictions"]})
         return DRAFT.model_copy(update={"date": "wrong"}), {"runner": "fake", "usage": {}}
 
     saved = agent._run_synthesizer, history_tools.TRACE_DIR
@@ -185,15 +183,17 @@ def test_context_holds_only_today_and_reflect_fills_the_copied_fields():
         agent._run_synthesizer, history_tools.TRACE_DIR = saved
     assert seen["context"] == context
     assert reflection.date == DATE
-    assert reflection.acted_on_recommendations == ["Name the test command."]
-    assert reflection.ignored_recommendations == ["Pin the Python version."]
+    assert [(c.change, c.happened) for c in reflection.yesterday_changes] == [
+        ("Name the test command.", True), ("Pin the Python version.", False)]
+    assert reflection.alignment_label == "friction"          # set by code from the score of 0.5
     (path,) = tmp.glob(f"{DATE}-*.json")
     trace = json.loads(path.read_text())
     assert [c["tool"] for c in trace["calls"]] == ["list_past_reflections", "read_past_reflection"]
-    assert trace["calls"][1]["args"] == {"date": "2026-12-09", "fields": ["friction_points"]}
+    assert trace["calls"][1]["args"] == {"date": "2026-12-09", "fields": ["frictions"]}
+    assert trace["evidence"]["frictions_dropped"] == 0 and trace["evidence"]["evidence_removed"] == []
     assert trace["days_read"] == ["2026-12-09"] and trace["tool_calls"] == 2 and trace["runner"] == "fake"
     assert "agents guess the test command" not in path.read_text()      # the trace holds no Reflection text
-    print("✓ reflect: today's job only in the context, copied fields from the observation, trace saved")
+    print("✓ reflect: today's job only in the context, label and changes set by code, trace saved")
 
 
 class _FakeQuery:
@@ -256,12 +256,12 @@ def test_api_runner_has_the_three_tools_and_calls_them():
     async def model(messages, info: AgentInfo):
         if not seen_tools:
             seen_tools.extend(sorted(x.name for x in info.function_tools))
-            return ModelResponse(parts=[ToolCallPart("read_past_reflection", {"date": "2026-12-09", "fields": ["insight"]})])
+            return ModelResponse(parts=[ToolCallPart("read_past_reflection", {"date": "2026-12-09", "fields": ["aha"]})])
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, DRAFT.model_dump())])
 
     draft, run = asyncio.run(history_tools.run_api(t, "SYSTEM", "CONTEXT", FunctionModel(model)))
     assert seen_tools == ["list_past_reflections", "read_past_reflection", "search_past_reflections"]
-    assert t.days_read == {"2026-12-09"} and draft.alignment_label == "friction" and run["runner"] == "pydantic-ai"
+    assert t.days_read == {"2026-12-09"} and draft.alignment_score == 0.5 and run["runner"] == "pydantic-ai"
     print("✓ api runner: pydantic-ai agent with the same three tools")
 
 
@@ -293,7 +293,7 @@ def _chat_run(store, calls):
 
     chat_agent = Agent(model=FunctionModel(model), output_type=str, deps_type=chat.ChatDeps,
                        tools=chat._reflection_tools())
-    deps = chat.ChatDeps(db=store, synthesis_context="")
+    deps = chat.ChatDeps(db=store)
     asyncio.run(chat_agent.run("q", deps=deps))
     events = []
     while not deps.events.empty():
@@ -317,29 +317,29 @@ def test_chat_reads_the_latest_day_the_synthesizer_cannot():
     store = _store(_doc("2026-12-09"), _doc("2026-12-10", friction="the latest day"))
     replies, events = _chat_run(store, [
         ("list_past_reflections", {"limit": 7}),
-        ("read_past_reflection", {"date": "2026-12-10", "fields": ["friction_points"]}),
+        ("read_past_reflection", {"date": "2026-12-10", "fields": ["frictions"]}),
         ("search_past_reflections", {"text": "latest day"}),
     ])
     assert replies[0].splitlines()[0].startswith("2026-12-10 ") and len(replies[0].splitlines()) == 2
-    assert json.loads(replies[1])["friction_points"][0]["description"] == "the latest day"
-    assert replies[2].startswith("2026-12-10 friction_points[0].description")
+    assert json.loads(replies[1])["frictions"][0]["detail"] == "the latest day"
+    assert replies[2].startswith("2026-12-10 frictions[0].detail")
     assert [(e["type"], e["name"]) for e in events if e["type"] != "status"] == [
         (kind, n) for n in ("list_past_reflections", "read_past_reflection", "search_past_reflections")
         for kind in ("tool_call", "tool_result")]
     assert [e["summary"] for e in events if e["type"] == "tool_result"] == ["2 days", "loaded", "1 match"]
     synth = HistoryTools(store, "2026-12-10")        # the same store, with the Synthesizer's limit
-    assert run(synth, "read_past_reflection", date="2026-12-10", fields=["insight"]).startswith("error: date must be before")
+    assert run(synth, "read_past_reflection", date="2026-12-10", fields=["aha"]).startswith("error: date must be before")
     print("✓ chat: no date limit, same output; the Synthesizer's limit is a parameter of the same code")
 
 
 def test_chat_and_synthesizer_outputs_are_identical_below_the_limit():
     store = _store(_doc("2026-12-08"), _doc("2026-12-09", score=0.9, label="aligned"))
     replies, _ = _chat_run(store, [("list_past_reflections", {"before_date": DATE, "limit": 5}),
-                                   ("read_past_reflection", {"date": "2026-12-09", "fields": ["your_mood", "tldr"]}),
+                                   ("read_past_reflection", {"date": "2026-12-09", "fields": ["user_mood", "aha"]}),
                                    ("search_past_reflections", {"text": "name the test"})])
     synth = HistoryTools(store, DATE)
     assert replies == [run(synth, "list_past_reflections", before_date=DATE, limit=5),
-                       run(synth, "read_past_reflection", date="2026-12-09", fields=["your_mood", "tldr"]),
+                       run(synth, "read_past_reflection", date="2026-12-09", fields=["user_mood", "aha"]),
                        run(synth, "search_past_reflections", text="name the test")]
     print("✓ chat and Synthesizer: byte-identical replies for the same call")
 
@@ -349,9 +349,9 @@ def test_chat_tool_errors_and_natural_dates():
 
     yesterday = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
     store = _store(_doc(yesterday))
-    replies, events = _chat_run(store, [("read_past_reflection", {"date": "yesterday", "fields": ["insight"]}),
-                                        ("read_past_reflection", {"date": "2020-01-01", "fields": ["insight"]})])
-    assert json.loads(replies[0]) == {"date": yesterday, "insight": "keep it short"}
+    replies, events = _chat_run(store, [("read_past_reflection", {"date": "yesterday", "fields": ["aha"]}),
+                                        ("read_past_reflection", {"date": "2020-01-01", "fields": ["aha"]})])
+    assert json.loads(replies[0]) == {"date": yesterday, "aha": _doc(yesterday)["aha"]}
     assert replies[1].startswith("error: no reflection for 2020-01-01")
     assert [e["summary"] for e in events if e["type"] == "tool_result"] == ["loaded", "error"]
     print("✓ chat: 'yesterday' still resolves; a missing day comes back as an error line")
