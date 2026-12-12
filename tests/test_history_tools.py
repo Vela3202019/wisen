@@ -12,9 +12,10 @@ import claude_agent_sdk
 from claude_agent_sdk import ResultMessage
 
 from tests.test_claude_cli import _env, _no_config
+from wisen.reflection_tools import HIT_CAP, READABLE_FIELDS
 from wisen.store import SqliteStore
 from wisen.synthesis import agent, facts, history_tools
-from wisen.synthesis.history_tools import HIT_CAP, READABLE_FIELDS, HistoryTools
+from wisen.synthesis.history_tools import HistoryTools
 from wisen.synthesis.schema import (
     CloudReflection,
     DayObservation,
@@ -71,7 +72,7 @@ def test_list_past_reflections_one_line_per_day_newest_first():
     t = _tools(_doc("2026-12-07"), _doc("2026-12-08", score=0.9, label="aligned", topics=("a", "b")), _doc("2026-12-09"))
     out = run(t, "list_past_reflections", before_date=DATE, limit=2).splitlines()
     assert len(out) == 2 and out[0].startswith("2026-12-09 ") and out[1].startswith("2026-12-08 0.9 aligned")
-    assert "tldr: ✅ one / ⚠️ two / 🎯 three" in out[1] and out[1].endswith("topics: a, b")
+    assert "moods: you iterating, agent iterating | tldr: ✅ one / ⚠️ two / 🎯 three" in out[1] and out[1].endswith("topics: a, b")
     assert run(t, "list_past_reflections", before_date="2026-12-08", limit=5).startswith("2026-12-07 ")
     print("✓ list_past_reflections: one line per day, newest first, before_date and limit respected")
 
@@ -89,7 +90,7 @@ def test_only_days_before_the_day_are_visible():
 def test_old_day_without_tldr_lists_and_reads_empty():
     t = _tools(_old_doc("2026-12-09"))
     line = run(t, "list_past_reflections", before_date=DATE, limit=3)
-    assert line.startswith("2026-12-09 0.3 misaligned | tldr:  | topics: hooks"), line
+    assert line.startswith("2026-12-09 0.3 misaligned | moods: you iterating, agent iterating | tldr:  | topics: hooks"), line
     out = json.loads(run(t, "read_past_reflection", date="2026-12-09", fields=["tldr", "ignored_recommendations", "insight"]))
     assert out == {"date": "2026-12-09", "tldr": [], "ignored_recommendations": [], "insight": "keep it short"}
     print("✓ an old day without tldr loads: empty tldr, no failure")
@@ -262,6 +263,109 @@ def test_api_runner_has_the_three_tools_and_calls_them():
     assert seen_tools == ["list_past_reflections", "read_past_reflection", "search_past_reflections"]
     assert t.days_read == {"2026-12-09"} and draft.alignment_label == "friction" and run["runner"] == "pydantic-ai"
     print("✓ api runner: pydantic-ai agent with the same three tools")
+
+
+# ── the chat agent reads through the same code ──
+
+def _chat_run(store, calls):
+    """Run the chat agent's reflection tools under a faked model that makes `calls`
+    (name, args) in order; return (tool replies by call, the events the UI got)."""
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import (
+        ModelResponse,
+        TextPart,
+        ToolCallPart,
+        ToolReturnPart,
+    )
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    from wisen.chat import agent as chat
+
+    replies = []
+
+    async def model(messages, info: AgentInfo):
+        done = [p for m in messages for p in getattr(m, "parts", []) if isinstance(p, ToolReturnPart)]
+        replies[:] = [p.content for p in done]
+        if len(done) < len(calls):
+            name, args = calls[len(done)]
+            return ModelResponse(parts=[ToolCallPart(name, args)])
+        return ModelResponse(parts=[TextPart("done")])
+
+    chat_agent = Agent(model=FunctionModel(model), output_type=str, deps_type=chat.ChatDeps,
+                       tools=chat._reflection_tools())
+    deps = chat.ChatDeps(db=store, synthesis_context="")
+    asyncio.run(chat_agent.run("q", deps=deps))
+    events = []
+    while not deps.events.empty():
+        events.append(deps.events.get_nowait())
+    return replies, events
+
+
+def test_chat_has_the_same_three_tools_and_no_old_ones():
+    from wisen.chat import agent as chat
+    from wisen.reflection_tools import TOOL_NAMES
+
+    assert [t.name for t in chat._reflection_tools()] == list(TOOL_NAMES) == list(history_tools.TOOL_SPECS)
+    assert not hasattr(chat, "get_reflection") and not hasattr(chat, "list_reflections")
+    for name in TOOL_NAMES:
+        assert f"- {name} " in chat._SYSTEM_PROMPT, name
+    assert "get_reflection" not in chat._SYSTEM_PROMPT and "list_reflections" not in chat._SYSTEM_PROMPT
+    print("✓ chat: the three shared tools, named as the Synthesizer's, in the prompt; the old two are gone")
+
+
+def test_chat_reads_the_latest_day_the_synthesizer_cannot():
+    store = _store(_doc("2026-12-09"), _doc("2026-12-10", friction="the latest day"))
+    replies, events = _chat_run(store, [
+        ("list_past_reflections", {"limit": 7}),
+        ("read_past_reflection", {"date": "2026-12-10", "fields": ["friction_points"]}),
+        ("search_past_reflections", {"text": "latest day"}),
+    ])
+    assert replies[0].splitlines()[0].startswith("2026-12-10 ") and len(replies[0].splitlines()) == 2
+    assert json.loads(replies[1])["friction_points"][0]["description"] == "the latest day"
+    assert replies[2].startswith("2026-12-10 friction_points[0].description")
+    assert [(e["type"], e["name"]) for e in events if e["type"] != "status"] == [
+        (kind, n) for n in ("list_past_reflections", "read_past_reflection", "search_past_reflections")
+        for kind in ("tool_call", "tool_result")]
+    assert [e["summary"] for e in events if e["type"] == "tool_result"] == ["2 days", "loaded", "1 match"]
+    synth = HistoryTools(store, "2026-12-10")        # the same store, with the Synthesizer's limit
+    assert run(synth, "read_past_reflection", date="2026-12-10", fields=["insight"]).startswith("error: date must be before")
+    print("✓ chat: no date limit, same output; the Synthesizer's limit is a parameter of the same code")
+
+
+def test_chat_and_synthesizer_outputs_are_identical_below_the_limit():
+    store = _store(_doc("2026-12-08"), _doc("2026-12-09", score=0.9, label="aligned"))
+    replies, _ = _chat_run(store, [("list_past_reflections", {"before_date": DATE, "limit": 5}),
+                                   ("read_past_reflection", {"date": "2026-12-09", "fields": ["your_mood", "tldr"]}),
+                                   ("search_past_reflections", {"text": "name the test"})])
+    synth = HistoryTools(store, DATE)
+    assert replies == [run(synth, "list_past_reflections", before_date=DATE, limit=5),
+                       run(synth, "read_past_reflection", date="2026-12-09", fields=["your_mood", "tldr"]),
+                       run(synth, "search_past_reflections", text="name the test")]
+    print("✓ chat and Synthesizer: byte-identical replies for the same call")
+
+
+def test_chat_tool_errors_and_natural_dates():
+    from datetime import UTC, datetime, timedelta
+
+    yesterday = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+    store = _store(_doc(yesterday))
+    replies, events = _chat_run(store, [("read_past_reflection", {"date": "yesterday", "fields": ["insight"]}),
+                                        ("read_past_reflection", {"date": "2020-01-01", "fields": ["insight"]})])
+    assert json.loads(replies[0]) == {"date": yesterday, "insight": "keep it short"}
+    assert replies[1].startswith("error: no reflection for 2020-01-01")
+    assert [e["summary"] for e in events if e["type"] == "tool_result"] == ["loaded", "error"]
+    print("✓ chat: 'yesterday' still resolves; a missing day comes back as an error line")
+
+
+def test_tool_descriptions_state_the_limit_only_when_there_is_one():
+    from wisen.reflection_tools import tool_specs
+
+    limited, free = tool_specs(limited=True), tool_specs(limited=False)
+    assert all("before the day you reflect on" in str(v) for v in limited.values())
+    assert not any("reflect on" in str(v) for v in free.values())
+    assert free["list_past_reflections"][1]["required"] == ["limit"]
+    assert limited["list_past_reflections"][1]["required"] == ["before_date", "limit"]
+    print("✓ specs: the Synthesizer's descriptions name its date limit, chat's say nothing of it")
 
 
 if __name__ == "__main__":

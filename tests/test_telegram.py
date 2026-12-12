@@ -367,8 +367,9 @@ async def check_history_chat():
                         except Refused as e:
                             assert "409" in str(e)
     assert tools_seen == [
-        ["get_reflection", "list_reflections", "search_agent_configs", "search_chat_history"],
-        ["get_reflection", "list_reflections"],
+        ["list_past_reflections", "read_past_reflection", "search_agent_configs", "search_chat_history",
+         "search_past_reflections"],
+        ["list_past_reflections", "read_past_reflection", "search_past_reflections"],
     ], tools_seen
     print("✓ telegram: /search while the laptop sleeps is answered after it wakes; questions use reflections only")
 

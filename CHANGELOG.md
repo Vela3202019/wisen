@@ -30,6 +30,10 @@ All notable changes to wisen are recorded here. The format follows
   its prompt, and each run saves a trace of its tool calls under
   `~/.wisen/synthesizer-traces/`. Code, not the model, copies
   `acted_on_recommendations` and `ignored_recommendations` from the observation.
+- The chat agent reads past Reflections through the same three tools, replacing
+  `get_reflection` and `list_reflections`; chat may also read the latest day. The
+  list line now shows the two mood labels, and `read_past_reflection` takes
+  `YYYY-MM-DD` dates and named fields.
 - New Reflections no longer hold `mind_map_edges`, `agent_question`, `config_diffs`,
   `model_usage` or `seven_day_pattern`. Stored Reflections that hold them still load.
 - The Observer is given each day's facts, counted by code: per session, the typed

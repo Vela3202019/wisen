@@ -642,11 +642,11 @@ async def check_chat():
 
     async def respond(messages: list, info: AgentInfo):
         seen.append(_text(messages))
-        assert {t.name for t in info.function_tools} == {"get_reflection", "list_reflections"}, info.function_tools
+        assert {t.name for t in info.function_tools} == {"list_past_reflections", "read_past_reflection", "search_past_reflections"}, info.function_tools
         if isinstance(messages[-1].parts[-1], ToolReturnPart):
             yield f"You were told: {seen[-1][-300:]}"
         else:
-            yield {0: DeltaToolCall("get_reflection", json.dumps({"date": DAY_BEFORE}), tool_call_id="g1")}
+            yield {0: DeltaToolCall("read_past_reflection", json.dumps({"date": DAY_BEFORE, "fields": ["synthesis_context"]}), tool_call_id="g1")}
 
     events = []
     os.environ.update({"WISEN_CHAT_MODEL": "deepseek-v4-flash", "DEEPSEEK_API_KEY": "fake-deepseek-key"})
