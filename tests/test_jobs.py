@@ -30,9 +30,9 @@ from wisen.ingestion.pipeline import IngestResult
 from wisen.jobs import LEASE, RETRY_BASE, JobEngine, LeaseLost
 from wisen.proposals import IllegalTransition, Proposals, expire_proposal_job
 from wisen.store import SqliteStore
-from wisen.synthesis import agent, search_observer
+from wisen.synthesis import agent, history_tools, search_observer
 from wisen.synthesis import job as synthesis_job
-from wisen.synthesis.schema import DayObservation, Reflection
+from wisen.synthesis.schema import DayObservation, Reflection, ReflectionDraft
 
 # the Observer saves a trace of each run: not in the developer's ~/.wisen
 search_observer.TRACE_DIR = Path(tempfile.mkdtemp())
@@ -72,11 +72,10 @@ OBSERVATION = DayObservation(
 MOOD = {"label": "iterating", "summary": "small loops", "evidence": "a quote"}
 QUESTION = {"question": "why?", "evidence": "a quote"}
 REFLECTION = Reflection(
-    date=DATE, mind_map_nodes=[{"topic": "hooks", "weight": 0.8, "is_new": True}], mind_map_edges=[],
-    your_mood=MOOD, your_question=QUESTION, agent_mood=MOOD, agent_question=QUESTION,
+    date=DATE, mind_map_nodes=[{"topic": "hooks", "weight": 0.8, "is_new": True}],
+    your_mood=MOOD, your_question=QUESTION, agent_mood=MOOD,
     alignment_score=0.7, alignment_label="mild-friction", friction_points=[], recommendations=[],
-    config_diffs=[], friction_deltas=[], model_usage=[], acted_on_recommendations=[],
-    seven_day_pattern=[], synthesis_context="ctx",
+    friction_deltas=[], acted_on_recommendations=[], synthesis_context="ctx",
 )
 
 
@@ -100,7 +99,13 @@ def _fake_synthesis(calls: Path, crash_on: str | None) -> None:
         log(output_type.__name__)
         if output_type.__name__ == crash_on:
             os.kill(os.getpid(), signal.SIGKILL)
-        return OBSERVATION if output_type is DayObservation else REFLECTION.model_copy()
+        return OBSERVATION
+
+    async def synthesize(tools, context, model):
+        log("Reflection")
+        if crash_on == "Reflection":
+            os.kill(os.getpid(), signal.SIGKILL)
+        return ReflectionDraft.model_validate(REFLECTION.model_dump()), {}
 
     async def ingest(date):
         return IngestResult(sessions=[_session(DATE, T0 - timedelta(hours=20))])
@@ -111,7 +116,9 @@ def _fake_synthesis(calls: Path, crash_on: str | None) -> None:
         log("save")
         await save(reflection)
 
+    history_tools.TRACE_DIR = Path(tempfile.mkdtemp())   # never the real ~/.wisen
     agent._generate = generate
+    agent._run_synthesizer = synthesize
     agent.save_reflection = logged_save
     synthesis_job.ingest_all = ingest
     synthesis_job.ingest_sessions = ingest

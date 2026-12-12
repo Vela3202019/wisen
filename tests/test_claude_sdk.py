@@ -283,7 +283,7 @@ def test_chat_streams_through_the_bridge():
             return None
 
     stream_turn = [*_text_events("Your week was steady."), _result()]
-    fake = FakeQuery(_tool_turn("list_reflections", {}), stream_turn)
+    fake = FakeQuery(_tool_turn("list_past_reflections", {"limit": 7}), stream_turn)
 
     async def run() -> list[dict]:
         return [e async for e in chat.stream_chat([{"role": "user", "content": "how was my week?"}], store=Store())]

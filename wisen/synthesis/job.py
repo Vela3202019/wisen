@@ -66,7 +66,7 @@ async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
         observer_mode = config.observer_mode()
     except ValueError as e:
         raise PermanentFailure(str(e)) from e
-    yesterday_doc, past_docs = await agent.load_history(date)
+    yesterday_doc = await agent.load_yesterday(date)
     model = get_model()
 
     # Ingested once per run, however many chunks there are. Only the
@@ -98,7 +98,7 @@ async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
         "save-observation", lambda: _save_observation(date, observation, observer_mode, model, chunks, day_facts),
         replay_safe=True)
     reflection = await ctx.step(
-        "synthesize", lambda: agent.reflect(observation, yesterday_doc, past_docs, date, model, day_facts),
+        "synthesize", lambda: agent.reflect(observation, day_facts, date, model),
         replay_safe=True, output=Reflection,
     )
     # Replay-safe: the save is an upsert by date.

@@ -1,7 +1,8 @@
 """
 Two-stage synthesis pipeline:
   Stage 1 — Observer: reads raw sessions + configs + yesterday's Reflection → DayObservation
-  Stage 2 — Synthesizer: reads DayObservation + past 7 days → Reflection (saved to the local store)
+  Stage 2 — Synthesizer: reads DayObservation + DayFacts, past Reflections through tools → Reflection
+            (saved to the local store)
 """
 import asyncio
 import json
@@ -28,10 +29,15 @@ from wisen.llm import get_model, is_subscription, subscription_refused
 from wisen.store import get_store
 from wisen.synthesis.claude_cli import is_cli_model, run_structured, synth_model
 from wisen.synthesis.prompt import MERGE_PROMPT, OBSERVER_PROMPT, SYNTHESIZER_PROMPT
-from wisen.synthesis.schema import DayObservation, MergedText, Reflection
+from wisen.synthesis.schema import (
+    DayObservation,
+    MergedText,
+    Reflection,
+    ReflectionDraft,
+)
 
 if TYPE_CHECKING:
-    from wisen.synthesis.facts import DayFacts
+    from wisen.synthesis import facts
 
 load_dotenv()
 
@@ -314,37 +320,16 @@ def plan_observer(result: IngestResult, date: str, yesterday_doc: dict | None) -
     return ObserverPlan(prompts, split, total)
 
 
-def _build_synthesizer_context(
-    observation: DayObservation,
-    yesterday_doc: dict | None,
-    past_docs: list[dict],
-    date: str,
-) -> str:
+def _build_synthesizer_context(observation: DayObservation, day_facts: "facts.DayFacts | None") -> str:
+    """Today's job and nothing else: the day's observation and facts. Past days
+    are read through the history tools (wisen/synthesis/history_tools.py)."""
+    from wisen.synthesis import facts  # facts imports this module
+
     obs_json = observation.model_dump_json(indent=2, exclude={"turn_corrections"})
-
-    history_lines = []
-    for d in past_docs:
-        history_lines.append(
-            f"{d['date']}: score={d.get('alignment_score', '?')} "
-            f"label={d.get('alignment_label', '?')}"
-        )
-
-    yesterday_recs = []
-    if yesterday_doc:
-        yesterday_recs = [
-            f"[{r.get('target')}] {r.get('action')}"
-            for r in yesterday_doc.get("recommendations", [])
-        ]
-
-    parts = [
-        f"Synthesize the Reflection for {date}.",
-        f"\n## DayObservation (from Observer agent)\n\n```json\n{obs_json}\n```",
-    ]
-    if yesterday_recs:
-        parts.append("## Yesterday's Recommendations\n\n" + "\n".join(f"- {r}" for r in yesterday_recs))
-    if history_lines:
-        parts.append("## Past 7 Days\n\n" + "\n".join(history_lines))
-
+    parts = [f"## DayObservation (from Observer agent)\n\n```json\n{obs_json}\n```"]
+    if day_facts is not None:
+        parts.append("## DayFacts\n\nCounted by code from the transcripts and git, so exact.\n\n"
+                     + facts.format_stats(day_facts) + "\n\n" + facts.format_config_diff(day_facts))
     return "\n\n".join(parts)
 
 
@@ -465,22 +450,42 @@ async def merge_observations(parts: list[DayObservation], date: str, model: str)
     return merge_lists(parts, texts)
 
 
-async def reflect(
-    observation: DayObservation, yesterday_doc: dict | None, past_docs: list[dict], date: str, model: str,
-    day_facts: "DayFacts | None" = None,
-) -> Reflection:
-    """Stage 2: Synthesizer. `day_facts` gives it the two inputs the Observer no longer writes."""
-    print("  [Stage 2] Synthesizer producing Reflection...")
-    synth_context = _build_synthesizer_context(observation, yesterday_doc, past_docs, date)
-    if day_facts is not None:
-        from wisen.synthesis import facts
+async def _run_synthesizer(tools, context: str, model: str) -> tuple[ReflectionDraft, dict]:
+    """The Synthesizer loop with its history tools: the Claude Agent SDK on the
+    subscription, a pydantic-ai agent on an API model."""
+    from wisen.synthesis import history_tools
 
-        synth_context += ("\n\n## Observed by code\n\nconfig_changes_observed:\n"
-                         f"{facts.format_config_diff(day_facts)}\n\n"
-                         "model_usage_observed: no connector records the model of a session, so none.")
-    reflection = await _generate(SYNTHESIZER_PROMPT, synth_context, Reflection, model)
-    reflection.date = date
-    print(f"  [Stage 2] Done. Alignment: {reflection.alignment_score:.2f} ({reflection.alignment_label})")
+    if is_cli_model():
+        if problem := subscription_refused([synth_model()]):
+            raise PermanentFailure(problem)
+        return await history_tools.run_sdk(tools, SYNTHESIZER_PROMPT, context)
+    if is_subscription(model):
+        raise PermanentFailure(
+            f'synth_model = "api" needs an API model, but WISEN_MODEL is {model}; '
+            'set an API model or drop synth_model = "api" to use the subscription')
+    return await history_tools.run_api(tools, SYNTHESIZER_PROMPT, context, model)
+
+
+async def reflect(
+    observation: DayObservation, day_facts: "facts.DayFacts | None", date: str, model: str, store=None
+) -> Reflection:
+    """Stage 2: Synthesizer. It reads past Reflections through tools in `store`
+    (the local store unless given one); code copies the recommendation fields
+    from the observation."""
+    from wisen.synthesis import history_tools
+
+    print("  [Stage 2] Synthesizer producing Reflection...")
+    tools = history_tools.HistoryTools(store or get_store(), date)
+    draft, run = await _run_synthesizer(tools, _build_synthesizer_context(observation, day_facts), model)
+    summary = tools.summary()
+    path = history_tools.save_trace(date, {"date": date, **run, **summary})
+    reflection = Reflection(
+        **{**draft.model_dump(), "date": date},
+        acted_on_recommendations=observation.yesterday_recs_followed,
+        ignored_recommendations=observation.yesterday_recs_ignored,
+    )
+    print(f"  [Stage 2] Done. Alignment: {reflection.alignment_score:.2f} ({reflection.alignment_label}); "
+          f"{summary['tool_calls']} history tool calls, read {len(summary['days_read'])} days; trace {path}")
     return reflection
 
 
@@ -491,19 +496,21 @@ async def save_reflection(reflection: Reflection) -> None:
     await get_store().upsert_reflection(doc)
 
 
-async def load_history(date: str) -> tuple[dict | None, list[dict]]:
-    """Yesterday's full Reflection (for diff analysis) and the past 7 days (for trend)."""
-    past_docs = await get_store().list_reflections(limit=7, before=date)
-    return (past_docs[0] if past_docs else None), past_docs
+async def load_yesterday(date: str) -> dict | None:
+    """The newest Reflection before `date`, for the Observer's delta against it."""
+    past = await get_store().list_reflections(limit=1, before=date)
+    return past[0] if past else None
 
 
 # ── Main entry point ──────────────────────────────────────────────────────────
 
 async def synthesize(result: IngestResult, date: str | None = None) -> Reflection:
+    from wisen.synthesis import facts  # facts imports this module
+
     target_date = date or datetime.now(UTC).date().isoformat()
-    yesterday_doc, past_docs = await load_history(target_date)
+    yesterday_doc = await load_yesterday(target_date)
     model = get_model()
     observation = await observe(result, target_date, yesterday_doc, model)
-    reflection = await reflect(observation, yesterday_doc, past_docs, target_date, model)
+    reflection = await reflect(observation, facts.day_facts(result, target_date), target_date, model)
     await save_reflection(reflection)
     return reflection

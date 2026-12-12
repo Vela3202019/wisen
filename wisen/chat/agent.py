@@ -2,9 +2,10 @@
 Wisen chat agent — answers questions about your coding sessions and reflections.
 
 Backed by the WISEN_MODEL-configured model, or the developer's own Claude
-subscription through the Agent SDK (`agent_model_name`, see llm.py), with four tools:
-  get_reflection        → fetch a specific day's Reflection from the local store
-  list_reflections      → last 7 days of alignment scores
+subscription through the Agent SDK (`agent_model_name`, see llm.py), with five tools:
+  list_past_reflections   ┐ the reflection tools, the same code the Synthesizer
+  search_past_reflections │ reads its past days with (wisen/reflection_tools.py);
+  read_past_reflection    ┘ chat has no date limit, so it may read the latest day
   search_chat_history  → grep raw session files across all coding agents
   search_agent_configs → search harness/config files (CLAUDE.md, MCP, skills…)
 
@@ -30,7 +31,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from dotenv import load_dotenv
-from pydantic_ai import Agent, RunContext
+from pydantic_ai import Agent, RunContext, Tool
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -46,6 +47,7 @@ from pydantic_ai.settings import ModelSettings
 from wisen.chat.search import search_agent_configs as _search_configs
 from wisen.chat.search import search_chat_history as _search
 from wisen.llm import agent_model_name, as_model, chat_model, get_model, model_problem
+from wisen.reflection_tools import ReflectionTools, tool_specs
 from wisen.store import Store, get_store
 
 load_dotenv()
@@ -59,8 +61,9 @@ Your goal every turn: a grounded, specific answer about their actual sessions, \
 reflections, and harness configs — never a generic one.
 
 Your tools reach the source of record:
-- get_reflection — one day's full reflection (moods, friction, recommendations)
-- list_reflections — the last 7 days of scores, moods, and briefings
+- list_past_reflections — one line per day, newest first: score, moods, tldr, topics
+- search_past_reflections — the days and fields whose reflection text mentions something
+- read_past_reflection — named fields of one day's reflection (friction, recommendations…)
 - search_chat_history — the raw transcripts across every coding agent
 - search_agent_configs — the harness files (CLAUDE.md, AGENTS.md, MCP, skills, rules)
 
@@ -121,9 +124,9 @@ def _make_agent(raw_history: bool = True) -> Agent:
         system_prompt=_SYSTEM_PROMPT if raw_history else _SYSTEM_PROMPT + _REFLECTIONS_ONLY,
         retries=1,
         model_settings=settings,
+        tools=_reflection_tools(),
     )
-    tools = (get_reflection, list_reflections) + ((search_chat_history, search_agent_configs) if raw_history else ())
-    for fn in tools:
+    for fn in (search_chat_history, search_agent_configs) if raw_history else ():
         agent.tool(fn)
     return agent
 
@@ -156,9 +159,9 @@ def answer_agent(raw_search: bool) -> Agent:
             system_prompt=(_SYSTEM_PROMPT, _TELEGRAM_PROMPT, *(() if raw_search else (_TELEGRAM_REFLECTIONS_ONLY,))),
             retries=1,
             model_settings=settings,
+            tools=_reflection_tools(),
         )
-        for fn in (get_reflection, list_reflections) + ((search_chat_history, search_agent_configs) if raw_search
-                                                         else ()):
+        for fn in (search_chat_history, search_agent_configs) if raw_search else ():
             agent.tool(fn)
         _answer_agents[raw_search] = agent
     return _answer_agents[raw_search]
@@ -218,42 +221,39 @@ def _resolve_date(raw: str) -> str:
     return raw
 
 
-async def get_reflection(ctx: RunContext[ChatDeps], date: str) -> dict:
-    """
-    Fetch the full Reflection for a specific date.
-    date can be YYYY-MM-DD, or natural language like 'yesterday', 'June 25', 'June 25th 2026'.
-    Returns mood, alignment score, friction points, recommendations, and synthesis_context.
-    """
-    resolved = _resolve_date(date)
-    await ctx.deps.events.put({"type": "tool_call", "name": "get_reflection", "label": f"Looking up reflection for {resolved}"})
-    doc = await ctx.deps.db.get_reflection(resolved)
-    if not doc:
-        available = await ctx.deps.db.list_reflections(limit=14)
-        dates = [d["date"] for d in available]
-        await ctx.deps.events.put({"type": "tool_result", "name": "get_reflection", "summary": "not found"})
-        return {"error": f"No reflection for {resolved}", "available_dates": dates}
-    alignment = doc.get("alignment_score")
-    summary = f"alignment {alignment:.0f}" if isinstance(alignment, (int, float)) else "loaded"
-    await ctx.deps.events.put({"type": "tool_result", "name": "get_reflection", "summary": summary})
-    await ctx.deps.events.put({"type": "status", "text": "Reading through your session data..."})
-    return doc
+_REFLECTION_SPECS = tool_specs(limited=False)
+_STATUS = {"list_past_reflections": "Looking for patterns across the week...",
+           "read_past_reflection": "Reading through your session data..."}
 
 
-async def list_reflections(ctx: RunContext[ChatDeps]) -> list[dict]:
-    """
-    List the last 7 reflections — date, alignment_score, alignment_label, your_mood, agent_mood.
-    Use this to answer trend questions or "how was my week".
-    """
-    await ctx.deps.events.put({"type": "tool_call", "name": "list_reflections", "label": "Loading last 7 days"})
-    fields = ("date", "alignment_score", "alignment_label", "your_mood", "agent_mood", "synthesis_context")
-    docs = [
-        {k: d[k] for k in fields if k in d}
-        for d in await ctx.deps.db.list_reflections(limit=7)
-    ]
-    count = len(docs)
-    await ctx.deps.events.put({"type": "tool_result", "name": "list_reflections", "summary": f"{count} day{'s' if count != 1 else ''}"})
-    await ctx.deps.events.put({"type": "status", "text": "Looking for patterns across the week..."})
-    return docs
+def _reflection_tools() -> list[Tool]:
+    """The three shared reflection tools (wisen/reflection_tools.py), each a thin
+    wrapper that adds the UI's tool_call / tool_result events. No date limit."""
+
+    def make(name: str, description: str, schema: dict) -> Tool:
+        async def run(ctx: RunContext[ChatDeps], **args) -> str:
+            if name == "read_past_reflection" and isinstance(args.get("date"), str):
+                args["date"] = _resolve_date(args["date"])
+            label = {"list_past_reflections": "Loading past days",
+                     "search_past_reflections": f"Searching reflections for \"{args.get('text', '')}\"",
+                     "read_past_reflection": f"Looking up reflection for {args.get('date')}"}[name]
+            await ctx.deps.events.put({"type": "tool_call", "name": name, "label": label})
+            text = await ReflectionTools(ctx.deps.db).dispatch(name, args)
+            if text.startswith("error: "):
+                summary = "error"
+            elif name == "read_past_reflection":
+                summary = "loaded"
+            else:
+                count = len(text.splitlines())
+                unit = "day" if name == "list_past_reflections" else "match"
+                summary = "nothing found" if text in ("no match", "no reflection") else f"{count} {unit}{'s' if count != 1 else ''}"
+            await ctx.deps.events.put({"type": "tool_result", "name": name, "summary": summary})
+            if name in _STATUS:
+                await ctx.deps.events.put({"type": "status", "text": _STATUS[name]})
+            return text
+        return Tool.from_schema(run, name=name, description=description, json_schema=schema, takes_ctx=True)
+
+    return [make(n, d, sc) for n, (d, sc) in _REFLECTION_SPECS.items()]
 
 
 async def search_chat_history(

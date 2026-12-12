@@ -48,30 +48,12 @@ class Recommendation(BaseModel):
     reason: str
 
 
-class DayPattern(BaseModel):
-    date: str
-    alignment_score: float = Field(ge=0.0, le=1.0)
-    alignment_label: Literal["aligned", "mild-friction", "friction", "misaligned"]
-
-
 # ── Delta models (what changed vs yesterday) ──────────────────────────────────
-
-class ConfigDiff(BaseModel):
-    file: str                                                  # e.g. "~/.claude/CLAUDE.md"
-    change_type: Literal["added", "removed", "modified"]
-    summary: str                                               # plain-English description of the change
-
 
 class FrictionDelta(BaseModel):
     description: str
     status: Literal["resolved", "persisting", "new"]
     days_persisting: int = 0                                   # 0 = new or resolved today
-
-
-class ModelUsage(BaseModel):
-    source: str                                                # "claude-code", "cursor", "opencode"
-    model: str                                                 # "claude-sonnet-4-6", "gpt-4o"
-    session_count: int
 
 
 # ── Stage 1 output: DayObservation ───────────────────────────────────────────
@@ -122,12 +104,12 @@ class MergedText(BaseModel):
 
 # ── Final output: Reflection ────────────────────────────────────────────────────
 
-class Reflection(BaseModel):
+class ReflectionDraft(BaseModel):
+    """What the Synthesizer model writes. Code adds the fields copied from the observation."""
     date: str
 
     # Mind map
     mind_map_nodes: list[MindMapNode]
-    mind_map_edges: list[tuple[str, str]]
 
     # Your side
     your_mood: MoodSignal
@@ -135,7 +117,6 @@ class Reflection(BaseModel):
 
     # Agent side
     agent_mood: MoodSignal
-    agent_question: ImplicitQuestion
 
     # The one takeaway worth remembering a month from now
     insight: str = ""
@@ -150,15 +131,16 @@ class Reflection(BaseModel):
     recommendations: list[Recommendation]
 
     # Delta layer — what changed from yesterday
-    config_diffs: list[ConfigDiff]
     friction_deltas: list[FrictionDelta]
-    model_usage: list[ModelUsage]
+
+    # Voice context
+    synthesis_context: str                # 2-3 paragraph voice briefing
+
+
+class Reflection(ReflectionDraft):
+    # Copied by code from the DayObservation (yesterday_recs_followed / yesterday_recs_ignored)
     acted_on_recommendations: list[str]   # which of yesterday's recs were followed
     ignored_recommendations: list[str] = []  # yesterday's recs not acted on (defaulted: pre-existing docs lack it)
-
-    # History + voice context
-    seven_day_pattern: list[DayPattern]
-    synthesis_context: str                # 2-3 paragraph voice briefing
 
 
 # ── Cloud export: the allow-list of what may leave the machine ────────────────
@@ -217,22 +199,8 @@ class CloudRecommendation(Recommendation):
     reason: Text
 
 
-class CloudDayPattern(DayPattern):
-    date: Label
-
-
-class CloudConfigDiff(ConfigDiff):
-    file: Label
-    summary: Text
-
-
 class CloudFrictionDelta(FrictionDelta):
     description: Text
-
-
-class CloudModelUsage(ModelUsage):
-    source: Label
-    model: Label
 
 
 class CloudKeyMoment(KeyMoment):
@@ -247,21 +215,16 @@ class CloudReflection(BaseModel):
 
     date: Date
     mind_map_nodes: list[CloudMindMapNode] = Field(max_length=100)
-    mind_map_edges: list[tuple[Label, Label]] = Field(max_length=200)
     your_mood: CloudMoodSignal
     your_question: CloudImplicitQuestion
     agent_mood: CloudMoodSignal
-    agent_question: CloudImplicitQuestion
     insight: Text = ""
     tldr: list[Label] = Field([], max_length=10)
     alignment_score: float = Field(ge=0.0, le=1.0)
     alignment_label: Literal["aligned", "mild-friction", "friction", "misaligned"]
     friction_points: list[CloudFrictionPoint] = Field(max_length=50)
     recommendations: list[CloudRecommendation] = Field(max_length=50)
-    config_diffs: list[CloudConfigDiff] = Field(max_length=50)
     friction_deltas: list[CloudFrictionDelta] = Field(max_length=50)
-    model_usage: list[CloudModelUsage] = Field(max_length=50)
     acted_on_recommendations: list[Text] = Field(max_length=50)
     ignored_recommendations: list[Text] = Field([], max_length=50)
-    seven_day_pattern: list[CloudDayPattern] = Field(max_length=31)
     synthesis_context: Long

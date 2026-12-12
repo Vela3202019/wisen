@@ -1,9 +1,12 @@
 # Chat
 
 `POST /chat` (SSE) talks to an agent grounded in your latest reflection, with
-four tools: fetch any day's reflection, the last 7 days of trends, grep-first
-search over your raw session history across all agents, and search over your
-harness configs. Ask "how was my week?" and it investigates, reflections first,
+five tools: three that read past reflections (`list_past_reflections` for
+trends, `search_past_reflections` for a mention, `read_past_reflection` for the
+fields of one day), grep-first search over your raw session history across all
+agents, and search over your harness configs. The three reflection tools are the
+same code the Synthesizer reads its past days with; chat may also read the
+latest day. Ask "how was my week?" and it investigates, reflections first,
 then transcripts, then configs, before answering with dates and quotes.
 
 To turn past corrections into tasks you can try by hand, copy the

@@ -81,8 +81,8 @@ from wisen.packets import (
 )
 from wisen.proposals import Proposals
 from wisen.redact import redact
-from wisen.synthesis import agent, search_observer
-from wisen.synthesis.schema import DayObservation, Reflection
+from wisen.synthesis import agent, history_tools, search_observer
+from wisen.synthesis.schema import DayObservation, ReflectionDraft
 
 # the Observer saves a trace of each run: not in the developer's ~/.wisen
 search_observer.TRACE_DIR = Path(tempfile.mkdtemp())
@@ -208,18 +208,23 @@ async def generate(system_prompt, user_prompt, output_type, model):
             commit_drift="none", friction_observed=["the test command again"],
             yesterday_recs_followed=[], yesterday_recs_ignored=[],
             day_summary="Asked: " + " / ".join(turns))
-    # The server's Synthesizer echoes its whole prompt into the reflection.
-    server_prompts.append(user_prompt)
-    return Reflection(
-        date="", mind_map_nodes=[], mind_map_edges=[], your_mood=MOOD, your_question=QUESTION,
-        agent_mood=MOOD, agent_question=QUESTION, alignment_score=0.6, alignment_label="mild-friction",
+    raise AssertionError(f"the Synthesizer does not go through _generate: {output_type}")
+
+
+async def synthesize(tools, context, model):
+    # The server's Synthesizer echoes its whole context into the reflection.
+    server_prompts.append(context)
+    return ReflectionDraft(
+        date="", mind_map_nodes=[], your_mood=MOOD, your_question=QUESTION,
+        agent_mood=MOOD, alignment_score=0.6, alignment_label="mild-friction",
         friction_points=[], recommendations=[{"target": "claude-md", "action": "Name the test command.",
                                               "reason": "Asked twice."}],
-        config_diffs=[], friction_deltas=[], model_usage=[], acted_on_recommendations=[], seven_day_pattern=[],
-        synthesis_context=user_prompt)
+        friction_deltas=[], synthesis_context=context), {}
 
 
 agent._generate = generate
+agent._run_synthesizer = synthesize
+history_tools.TRACE_DIR = Path(tempfile.mkdtemp())   # never the real ~/.wisen
 
 
 def _text(messages: list) -> str:
@@ -259,12 +264,12 @@ class Gardener:
 
 
 def _reflection(day: str) -> dict:
-    return {"date": day, "mind_map_nodes": [], "mind_map_edges": [], "your_mood": MOOD, "your_question": QUESTION,
-            "agent_mood": MOOD, "agent_question": QUESTION, "alignment_score": 0.5, "alignment_label": "friction",
+    return {"date": day, "mind_map_nodes": [], "your_mood": MOOD, "your_question": QUESTION,
+            "agent_mood": MOOD, "alignment_score": 0.5, "alignment_label": "friction",
             "friction_points": [], "recommendations": [{"target": "claude-md", "action": "Name the test command.",
                                                         "reason": "which test command?"}],
-            "config_diffs": [], "friction_deltas": [], "model_usage": [], "acted_on_recommendations": [],
-            "seven_day_pattern": [], "synthesis_context": "Yesterday: which test command?",
+            "friction_deltas": [], "acted_on_recommendations": [],
+            "synthesis_context": "Yesterday: which test command?",
             "synthesized_at": f"{DAY}T07:30:00+00:00"}
 
 
@@ -462,17 +467,17 @@ async def check_failed_run_takes_late_notes():
     await server.run_jobs()
     server.clock.now += timedelta(minutes=31)
 
-    async def expired(system_prompt, user_prompt, output_type, model):
-        server_prompts.append(user_prompt)
+    async def expired(tools, context, model):
+        server_prompts.append(context)
         raise RuntimeError("Failed to authenticate")
 
-    agent._generate = expired
+    agent._run_synthesizer = expired
     try:
         for _ in range(3):
             await server.run_jobs()
             server.clock.now += timedelta(hours=1)
     finally:
-        agent._generate = generate
+        agent._run_synthesizer = synthesize
     (synth,) = await asyncio.to_thread(_jobs, server, "synthesize")
     assert synth.state == "failed" and "tidy the release notes" in server_prompts[0], synth
     async with server.http() as http:
@@ -513,24 +518,24 @@ async def check_notes_during_run():
     await server.run_jobs()
     server.clock.now += timedelta(minutes=31)
 
-    async def slow(system_prompt, user_prompt, output_type, model):
-        if output_type is not DayObservation and len(server_prompts) == 0:
+    async def slow(tools, context, model):
+        if len(server_prompts) == 0:
             server.clock.now += timedelta(minutes=1)
             async with server.http() as http:
                 with laptop("laptop-g") as store:
                     async with CloudClient(creds_g, http) as client:
                         await worker.dream_up(client, store)
-        out = await generate(system_prompt, user_prompt, output_type, model)
-        if output_type is not DayObservation:   # the asks it reflects on, where the Gardener reads them
-            out.recommendations[0].reason = " / ".join(
-                ask for ask in ("rename the billing module", "cache the dashboard query") if ask in user_prompt)
-        return out
+        out, run = await synthesize(tools, context, model)
+        # the asks it reflects on, where the Gardener reads them
+        out.recommendations[0].reason = " / ".join(
+            ask for ask in ("rename the billing module", "cache the dashboard query") if ask in context)
+        return out, run
 
-    agent._generate = slow
+    agent._run_synthesizer = slow
     try:
         await server.run_jobs()
     finally:
-        agent._generate = generate
+        agent._run_synthesizer = synthesize
     (synth,) = await asyncio.to_thread(_jobs, server, "synthesize")
     assert synth.state == "succeeded" and len(server_prompts) == 2, (synth, len(server_prompts))
     assert "rename the billing module" in server_prompts[-1] and "cache the dashboard query" in server_prompts[-1]
@@ -637,11 +642,11 @@ async def check_chat():
 
     async def respond(messages: list, info: AgentInfo):
         seen.append(_text(messages))
-        assert {t.name for t in info.function_tools} == {"get_reflection", "list_reflections"}, info.function_tools
+        assert {t.name for t in info.function_tools} == {"list_past_reflections", "read_past_reflection", "search_past_reflections"}, info.function_tools
         if isinstance(messages[-1].parts[-1], ToolReturnPart):
             yield f"You were told: {seen[-1][-300:]}"
         else:
-            yield {0: DeltaToolCall("get_reflection", json.dumps({"date": DAY_BEFORE}), tool_call_id="g1")}
+            yield {0: DeltaToolCall("read_past_reflection", json.dumps({"date": DAY_BEFORE, "fields": ["synthesis_context"]}), tool_call_id="g1")}
 
     events = []
     os.environ.update({"WISEN_CHAT_MODEL": "deepseek-v4-flash", "DEEPSEEK_API_KEY": "fake-deepseek-key"})

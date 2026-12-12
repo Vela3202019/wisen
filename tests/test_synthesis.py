@@ -33,7 +33,6 @@ async def main():
     print(f"\nAgent mood:      {reflection.agent_mood.label}")
     print(f"  {reflection.agent_mood.summary}")
     print(f"\nYour question:   {reflection.your_question.question}")
-    print(f"Agent question:  {reflection.agent_question.question}")
     print(f"\nTopics ({len(reflection.mind_map_nodes)}):")
     for n in sorted(reflection.mind_map_nodes, key=lambda x: -x.weight):
         new_tag = " [NEW]" if n.is_new else ""

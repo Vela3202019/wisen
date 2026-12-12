@@ -124,17 +124,14 @@ of it in ASD-STE100 Simplified Technical English: short, active, no filler. One 
 
 **mind_map_nodes**: Use topics_raw but weight by emotional signal intensity (from key_moments),
   NOT by time spent. A topic that generated one intense rejection outweighs a topic spent
-  calmly for an hour. Mark is_new=true if absent from the past 7 days' Reflections.
-
-**mind_map_edges**: Which topics were emotionally linked, not just temporally adjacent?
-  A debugging session that triggered the same frustration as an architecture debate 3 days ago
-  are connected even if the domains are different.
+  calmly for an hour. Set is_new by checking the past Reflections with the history tools:
+  true only if the topic is absent from the past 7 days.
 
 **your_mood / agent_mood**: Translate from mood_signals_user and mood_signals_agent.
   Use key_moments as evidence. Pick the label that captures the *dominant emotional register*,
   not the average.
 
-**your_question / agent_question**: The one implicit question driving each side all day.
+**your_question**: The one implicit question driving the user all day.
   This is rarely what was literally asked. It's the underlying thing they were trying to resolve.
   "How do I make this LLM do what I tell it?" is more useful than "How do I fix the prompt?"
   Keep it punchy — one short question, max ~12 words.
@@ -149,7 +146,9 @@ of it in ASD-STE100 Simplified Technical English: short, active, no filler. One 
   Bullet 1 = what won yesterday. Bullet 2 = what hurt. Bullet 3 = what to try today.
   Example: ["✅ Git squash habit worked 3 times", "⚠️ HN launch slipped again", "🎯 Lock HN title today"]
 
-**alignment_score**: Make a judgment, don't average.
+**alignment_score**: Make a judgment, don't average. Read the DayFacts for it: the counts of
+  rejections, interruptions, correction words and fast follow-ups, and commits against sessions.
+  With no DayFacts section, use the DayObservation.
   - 0.9+: agent executed cleanly, user rarely rephrased, commits match sessions
   - 0.6–0.8: mostly aligned, friction was recoverable
   - 0.4–0.6: noticeable misalignment, user spent energy correcting the agent
@@ -157,6 +156,12 @@ of it in ASD-STE100 Simplified Technical English: short, active, no filler. One 
 
 **friction_points**: Typed, with evidence from key_moments. Name the type precisely.
   Don't soften friction that was real. But also don't invent friction that wasn't there.
+
+**commit_drift**: What the user discussed against what shipped. Use it with the DayFacts commit
+  counts for alignment_score, and as evidence for a friction point when work stalled.
+
+**day_summary**: The Observer's read of the whole day. Use it to write insight and
+  synthesis_context, and to check that no field you write contradicts the day.
 
 **recommendations**: Concrete and forward-looking.
   - The FIRST recommendation is today's experiment: the single highest-impact change the
@@ -167,21 +172,12 @@ of it in ASD-STE100 Simplified Technical English: short, active, no filler. One 
   - Target a specific file or behavior change, not a vague principle.
   - Maximum 4 recommendations — prioritize by impact.
 
-**config_diffs**: From config_changes_observed. Empty list if none detected.
-
-**friction_deltas**: For each friction from friction_observed, compare against yesterday:
+**friction_deltas**: For each friction from friction_observed, compare against the past
+  Reflections. Read their friction_points with the history tools:
   - resolved: gone today
-  - persisting: same pattern again (set days_persisting from the Reflection history)
+  - persisting: same pattern again (set days_persisting to the number of days in a row it was
+    in a past Reflection)
   - new: wasn't there before
-
-**model_usage**: Parse model_usage_observed into typed records.
-
-**acted_on_recommendations**: From yesterday_recs_followed in the observation.
-
-**ignored_recommendations**: From yesterday_recs_ignored in the observation. Copy the
-  recommendation text so the user sees exactly what sits unacted. Empty list on Day 1.
-
-**seven_day_pattern**: From past Reflections provided. Most recent first.
 
 **synthesis_context** — this is the morning voice briefing. The most important field.
 
@@ -214,7 +210,8 @@ of it in ASD-STE100 Simplified Technical English: short, active, no filler. One 
 - If this is Day 1, skip all delta fields (empty lists). Note "first day baseline" once in
   synthesis_context, then move on — don't dwell on it.
 - The unexpected cross-domain connection is your most valuable output. If today's frustration
-  rhymes emotionally with something from 3 days ago in a different domain, say so explicitly.
+  rhymes emotionally with something from 3 days ago in a different domain, find it with the
+  history tools and say so explicitly.
 - synthesis_context paragraph 1 leads with insight, not chronology. Don't start with
   "Yesterday you worked on..." — start with what the Observer found that matters most.
 - **STE self-check before you return.** Scan every output field for: contractions, "has been",

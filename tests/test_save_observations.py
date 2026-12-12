@@ -51,7 +51,7 @@ def _run_job(result, store, mode="full", synth_fails=False, trace_dir=None):
         return result
 
     async def history(date):
-        return None, []
+        return None
 
     async def fake_generate(system, user, output_type, model):
         if output_type is MergedText:
@@ -74,7 +74,7 @@ def _run_job(result, store, mode="full", synth_fails=False, trace_dir=None):
         return type("J", (), {"id": "g"})()
 
     patches = [(job, "ingest_all", ingest), (job, "get_model", lambda: "m"), (job, "get_store", lambda: store),
-               (job, "_enqueue_garden", garden), (agent, "load_history", history), (agent, "_generate", fake_generate),
+               (job, "_enqueue_garden", garden), (agent, "load_yesterday", history), (agent, "_generate", fake_generate),
                (agent, "reflect", reflect), (agent, "save_reflection", save),
                (search_observer, "observe", fake_search_observe)]
     patches.append((search_observer, "TRACE_DIR", trace_dir or Path(tempfile.mkdtemp())))
