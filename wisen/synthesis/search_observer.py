@@ -37,12 +37,12 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from wisen import config
-from wisen.evals.miner import normalized_predictions
-from wisen.ingestion.normalizer import NormalizedSession, Turn
+from wisen.ingestion.normalizer import NormalizedSession
 from wisen.ingestion.pipeline import IngestResult
 from wisen.jobs import PermanentFailure
 from wisen.llm import is_subscription, subscription_refused
 from wisen.synthesis import agent as full_agent
+from wisen.synthesis import facts
 from wisen.synthesis.claude_cli import is_cli_model, synth_model
 from wisen.synthesis.prompt import OBSERVER_PROMPT
 from wisen.synthesis.schema import DayObservation
@@ -51,14 +51,11 @@ TRACE_DIR = Path("~/.wisen/observer-traces").expanduser()
 MAX_TURNS = 300          # the harness safety stop, not a budget
 HIT_CAP = 20
 SNIPPET_CHARS = 300
-FIRST_MESSAGE_CHARS = 300
 SERVER = "wisen_observer"
 _TOOL_PREFIX = f"mcp__{SERVER}__"
 _SCOPES = ("typed", "agent", "tool", "all")
 DEFAULT_SCOPE = "typed+agent"
-_CONTEXT_KINDS = ("configs", "yesterday", "commits")
-_DETECTOR_COLUMNS = {"tool-rejection": "rej", "interruption": "int",
-                     "explicit-correction": "corr", "rephrase-storm": "fast"}
+_CONTEXT_KINDS = ("configs", "yesterday", "commits", "stats", "config_diff")
 
 TOOLS_PROMPT = """
 ---
@@ -69,17 +66,23 @@ The day's sessions are not in this conversation. Four tools read them. Each does
 
 - list_sessions(agent?, project?, start?, end?): one index line per session: id, agent, project,
   start–end time, typed turns, tool calls, and counts of rejections (rej), interruptions (int),
-  correction words (corr) and fast follow-ups (fast), then the first typed message. It filters
-  by metadata only and never searches text. `start` and `end` are HH:MM.
+  correction words (corr) and fast follow-ups (fast), then the agent's turns (agent), the mean
+  typed-prompt length in characters from the first third of the session to the last (len), agent
+  hedges (hedge: "I think", "it depends", ...) and the tools and skills used with counts (used),
+  then the first typed message. The counts are made by code and exact. It filters by metadata
+  only and never searches text. `start` and `end` are HH:MM.
 - search(query, scope?, session?): keyword or regex match over turn text. `scope` is typed,
-  agent, tool or all (default typed+agent). Returns up to 20 hits in time order, each with
+  agent, tool or all (default typed+agent); `tool` covers tool calls (`[tool calls] Bash, Skill:name`)
+  and tool output. Returns up to 20 hits in time order, each with
   the turn id, session, position, time, speaker and the text around the match. It never reads
   by position.
 - read_turns(session, from, to, full?): the turns of one session by position, both ends
   included, from = to for one turn. Positions start at 0. The default view cuts long turns
   as the notes below say; full=true gives the whole text. It never searches.
-- read_context(kind): `configs` (agent config files), `yesterday` (yesterday's Reflection)
-  or `commits` (the day's git commits). It never returns session data.
+- read_context(kind): `configs` (agent config files), `yesterday` (yesterday's Reflection),
+  `commits` (the day's git commits), `stats` (the day's totals, tools and skills, and commits against
+  sessions per repo) or `config_diff` (config files committed to git that day, with their diffs).
+  It never returns session data.
 
 A turn id appears as `[user-turn-id …]` in read_turns and as `id …` in search hits. In
 turn_corrections, use only ids you saw in a tool reply. In read_turns, a typed turn is
@@ -98,25 +101,8 @@ def _flat(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _hhmm(ts: datetime) -> str:
-    return ts.strftime("%H:%M")
-
-
-def full_parts(t: Turn) -> list[tuple[str, str]]:
-    """`_turn_parts` without the caps: the whole text, as (kind, text) pieces.
-    `kept` (a rejection, an interruption, a mode change) counts as typed."""
-    if t.role == "assistant":
-        return [("agent", t.content)]
-    parts = []
-    for kind, _ in full_agent._turn_parts(t):
-        if kind == "kept":
-            parts.append(("typed", t.content))
-        elif kind == "typed":
-            parts.append(("typed", t.user_text if t.user_text is not None else t.content))
-        else:
-            typed = t.user_text if t.user_text is not None else t.content
-            parts.append(("tool", t.content.replace(typed, "", 1).strip() if typed else t.content))
-    return parts
+_hhmm = facts.hhmm
+full_parts = facts.full_parts
 
 
 @dataclass
@@ -132,15 +118,16 @@ class SearchTools:
         self.date = date
         self.configs = result.configs
         self.yesterday_doc = yesterday_doc
-        self.sessions = [s for s in result.sessions if s.source != "git" and s.date == date]
-        self.sessions.sort(key=lambda s: s.started_at.timestamp())
+        self.result = result
+        self.ids = facts.day_sessions(result, date)
+        self.sessions = list(self.ids.values())
         self.commits = [s for s in result.sessions if s.source == "git" and s.date == date]
-        self.ids = {f"s{n}": s for n, s in enumerate(self.sessions, 1)}
         self.seen: set[str] = set()       # turn ids returned by search or read_turns
         self.opened: set[str] = set()     # sessions read with read_turns
         self.hit_sessions: set[str] = set()
         self.trace = Trace()
-        self._counts: dict[str, dict[str, int]] = {}
+        self._facts: dict[str, facts.SessionFacts] = {}
+        self._day_facts: facts.DayFacts | None = None
 
     # ── helpers ──
 
@@ -150,14 +137,16 @@ class SearchTools:
             raise ToolError(f"unknown session {key!r}; ids are s1 to s{len(self.ids)} (list_sessions shows them)")
         return key, self.ids[key]
 
-    def _detections(self, key: str) -> dict[str, int]:
-        if key not in self._counts:
-            counts = dict.fromkeys(_DETECTOR_COLUMNS.values(), 0)
-            for _, detector in normalized_predictions(self.ids[key]):
-                if detector:
-                    counts[_DETECTOR_COLUMNS[detector]] += 1
-            self._counts[key] = counts
-        return self._counts[key]
+    def _session_facts(self, key: str) -> facts.SessionFacts:
+        if key not in self._facts:
+            self._facts[key] = facts.session_facts(key, self.ids[key])
+        return self._facts[key]
+
+    def _day(self) -> facts.DayFacts:
+        """The whole day's facts: the git history behind them is asked once, on first use."""
+        if self._day_facts is None:
+            self._day_facts = facts.day_facts(self.result, self.date)
+        return self._day_facts
 
     # ── list_sessions ──
 
@@ -173,16 +162,7 @@ class SearchTools:
                 continue
             if end and _hhmm(s.started_at) > end:         # started after the window
                 continue
-            typed = [full_parts(t) for t in s.turns if t.role == "user"]
-            typed_turns = sum(any(kind == "typed" for kind, _ in parts) for parts in typed)
-            tool_calls = sum(max(len(t.tool_names), int(t.has_tool_call)) for t in s.turns)
-            first = next((text for parts in typed for kind, text in parts if kind == "typed"), "")
-            counts = self._detections(key)
-            lines.append(
-                f"{key} {s.source} {s.project_name} {_hhmm(s.started_at)}–{_hhmm(s.ended_at)} "
-                f"typed={typed_turns} tools={tool_calls} "
-                + " ".join(f"{name}={counts[name]}" for name in _DETECTOR_COLUMNS.values())
-                + f' | "{_flat(first)[:FIRST_MESSAGE_CHARS]}"')
+            lines.append(facts.session_line(self._session_facts(key), s))
         return "\n".join(lines) or "no session matches"
 
     # ── search ──
@@ -260,6 +240,10 @@ class SearchTools:
             return full_agent._format_yesterday(self.yesterday_doc)
         if kind == "commits":
             return "\n\n".join(full_agent._format_session(s) for s in self.commits) or "no commits that day"
+        if kind == "stats":
+            return facts.format_stats(self._day())
+        if kind == "config_diff":
+            return facts.format_config_diff(self._day())
         raise ToolError(f"kind must be one of {', '.join(_CONTEXT_KINDS)}, not {kind!r}")
 
     # ── dispatch, trace ──
@@ -327,7 +311,7 @@ TOOL_SPECS = {
             "to": {"type": "integer", "description": "last position"},
             "full": {"type": "boolean", "description": "uncut text; default false"}},
         "required": ["session", "from", "to"]}),
-    "read_context": ("Agent configs, yesterday's Reflection or the day's git commits. Never session data.", {
+    "read_context": ("Agent configs, yesterday's Reflection, the day's git commits, day stats or config diffs. Never session data.", {
         "type": "object", "properties": {"kind": {"type": "string", "enum": list(_CONTEXT_KINDS)}},
         "required": ["kind"]}),
 }

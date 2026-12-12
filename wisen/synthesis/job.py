@@ -17,11 +17,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from wisen import config
-from wisen.ingestion.pipeline import ingest_all, ingest_sessions
+from wisen.ingestion.pipeline import IngestResult, ingest_all, ingest_sessions
 from wisen.jobs import Job, JobContext, JobEngine, PermanentFailure, get_engine
 from wisen.llm import get_model
 from wisen.store import get_store
-from wisen.synthesis import agent, search_observer
+from wisen.synthesis import agent, facts, search_observer
 from wisen.synthesis.schema import DayObservation, Reflection
 
 
@@ -50,12 +50,14 @@ async def _enqueue_garden(engine: JobEngine, date: str) -> Job:
                                 rerun=_skipped_for_a_key(prior))
 
 
-async def _save_observation(date: str, observation: DayObservation, mode: str, model: str, chunks: int) -> None:
+async def _save_observation(date: str, observation: DayObservation, mode: str, model: str, chunks: int,
+                            result: IngestResult) -> None:
     observer_model, prompt_hash = agent.observer_identity(mode, model)
     trace = search_observer.latest_trace(date) if mode == "search" else None
     await get_store().upsert_observation(
         date, observation.model_dump(mode="json"), mode=mode, model=observer_model,
-        prompt_hash=prompt_hash, chunks=chunks, trace=trace)
+        prompt_hash=prompt_hash, chunks=chunks, trace=trace,
+        facts=facts.day_facts(result, date).model_dump(mode="json"))
 
 
 async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
@@ -92,7 +94,7 @@ async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
             replay_safe=True, output=DayObservation)
     # Replay-safe: the save is an upsert by date. Local only, never uploaded.
     await ctx.step(
-        "save-observation", lambda: _save_observation(date, observation, observer_mode, model, chunks),
+        "save-observation", lambda: _save_observation(date, observation, observer_mode, model, chunks, result),
         replay_safe=True)
     reflection = await ctx.step(
         "synthesize", lambda: agent.reflect(observation, yesterday_doc, past_docs, date, model),
