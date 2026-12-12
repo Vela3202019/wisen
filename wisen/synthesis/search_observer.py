@@ -281,6 +281,8 @@ TOOL_SPECS = {
         "turns, tool calls, rejections (rej), interruptions (int), correction words (corr), and fast "
         "follow-ups (fast). It also has the agent turns (agent), the agent hedges (hedge), and the "
         "tools and skills used, with counts (used). "
+        "The models the agent named for the session go in model, as model/effort:agent turns. "
+        "The model column is \"-\" when the agent writes no model. "
         "The mean length of the typed prompts, in characters, goes from the first third of the session "
         "to the last third (len). Code makes the counts, and they are exact. The tool filters by "
         "metadata only. It never searches text."), {
