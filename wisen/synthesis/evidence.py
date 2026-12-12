@@ -81,14 +81,23 @@ def _supported(item, moments: list[KeyMoment]) -> bool:
 
 def keep_verified_reflection(draft: ReflectionDraft, moments: list[KeyMoment]) -> dict:
     """Check the evidence of every evidence field of the draft against today's key moments.
-    A friction or a core question that fails is dropped. The aha and the two moods keep their
-    text and lose their quote and id. Core questions past the cap are dropped.
-    Returns the counts, for the trace."""
-    frictions = [f for f in draft.frictions if _supported(f, moments)]
+    A friction or a core question that fails is dropped, except a resolved friction: the problem
+    did not happen today, so there may be no today moment to quote. It is kept and loses its quote
+    and id. The aha and the two moods keep their text and lose their quote and id. Core questions
+    past the cap are dropped. Returns the counts, for the trace."""
+    frictions, resolved_without_evidence = [], 0
+    for f in draft.frictions:
+        if _supported(f, moments):
+            frictions.append(f)
+        elif f.status == "resolved":
+            f.quote = f.evidence_turn_id = ""
+            frictions.append(f)
+            resolved_without_evidence += 1
     questions = [q for q in draft.core_questions if _supported(q, moments)]
     counts = {
         "frictions_dropped": len(draft.frictions) - len(frictions),
         "core_questions_dropped": len(draft.core_questions) - len(questions),
+        "resolved_frictions_kept_without_evidence": resolved_without_evidence,
         "evidence_removed": [],
     }
     draft.frictions = frictions

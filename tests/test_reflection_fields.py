@@ -74,7 +74,7 @@ def test_evidence_that_holds_is_kept_untouched():
     draft = _draft()
     counts = evidence.keep_verified_reflection(draft, _moments())
     assert counts == {"frictions_dropped": 0, "core_questions_dropped": 0, "evidence_removed": [],
-                      "core_questions_over_cap": 0, "frictions_kept": 1, "core_questions_kept": 1}
+                      "resolved_frictions_kept_without_evidence": 0, "core_questions_over_cap": 0, "frictions_kept": 1, "core_questions_kept": 1}
     assert draft.aha.quote == "the hook fire twice" and draft.user_mood.evidence_turn_id == TURN
     print("✓ evidence: a quote that is in its key moment, with that moment's id, is kept")
 
@@ -93,6 +93,23 @@ def test_a_friction_or_core_question_that_fails_is_dropped():
     assert draft.frictions == [good, gap] and counts["frictions_dropped"] == 3
     assert draft.core_questions == [q] and counts["core_questions_dropped"] == 1
     print("✓ evidence: a friction or core question with a wrong id or quote is dropped; … matches in order")
+
+
+def test_a_resolved_friction_is_kept_without_a_today_quote():
+    good = _draft().frictions[0]
+    resolved = good.model_copy(update={"status": "resolved", "recurring_days": ["2026-12-09"]})
+    empty = resolved.model_copy(update={"title": "empty", "quote": "", "evidence_turn_id": ""})
+    unmatched = resolved.model_copy(update={"title": "unmatched", "quote": "nobody wrote this"})
+    still_there = good.model_copy(update={"status": "recurring", "quote": "nobody wrote this"})
+    draft = _draft()
+    draft.frictions = [good, resolved, empty, unmatched, still_there]
+    counts = evidence.keep_verified_reflection(draft, _moments())
+    assert [f.title for f in draft.frictions] == [good.title, good.title, "empty", "unmatched"]
+    assert draft.frictions[1].quote == good.quote                   # a matching quote is kept as it is
+    assert [(f.quote, f.evidence_turn_id) for f in draft.frictions[2:]] == [("", "")] * 2
+    assert counts["resolved_frictions_kept_without_evidence"] == 2
+    assert counts["frictions_dropped"] == 1 and counts["frictions_kept"] == 4   # only the recurring one fails
+    print("✓ evidence: a resolved friction with no or an unmatched quote is kept without evidence and counted")
 
 
 def test_aha_and_moods_keep_their_text_and_lose_the_evidence():

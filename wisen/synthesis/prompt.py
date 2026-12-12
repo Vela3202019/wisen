@@ -105,7 +105,9 @@ A link across days is the most valuable thing that you can find.
 ## Rules
 
 - Give every evidence field a quote and an evidence_turn_id. Copy both from one key moment of the day.
+  A resolved friction did not happen today. Leave its quote and id empty.
 - Code checks each quote and each id. Code drops a friction or a core question that fails the check.
+  Code keeps a resolved friction, with no quote and no id.
   Code removes the evidence from an aha or a mood that fails it.
 - Put one fact in one field. Do not repeat a fact across fields.
 - Name a friction as it was. Do not soften it, do not dramatize it, and do not invent one.

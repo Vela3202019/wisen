@@ -82,7 +82,7 @@ class Friction(BaseModel):
         "agent-uncertainty: the agent hedged and the user had to step in."))
     title: str = Field(description="The problem, in 8 words or fewer.")
     detail: str = Field(description="One or two sentences. Say what went wrong and what it cost.")
-    quote: str = Field(description=_QUOTE + " For a resolved friction, use the moment that shows it is gone.")
+    quote: str = Field(description=_QUOTE + " A resolved friction did not happen today, so it needs no quote: leave the quote and the id empty.")
     evidence_turn_id: str = Field(description=_TURN)
     status: Literal["new", "recurring", "resolved"] = Field(description=(
         "new: no past Reflection has this friction. recurring: a past Reflection has it and it is still here. "
