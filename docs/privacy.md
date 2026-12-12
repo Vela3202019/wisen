@@ -4,7 +4,10 @@ There are three tiers. The numbers are the truncation limits in the code.
 
 **1. Data at rest: local.** Raw transcripts, git history, and agent configs stay
 where your agents put them. wisen does not copy them. A local SQLite file
-holds reflections (plus chat and voice session records).
+holds reflections, each day's Observer notes (short quotes included, as
+reflections already have) and chat and voice session records. The Observer
+notes are never sent to a paired server by being saved; `wisen observations`
+reads them.
 
 **2. Model inference: excerpts go to the model provider you configure.**
 

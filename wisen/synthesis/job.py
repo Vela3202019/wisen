@@ -1,7 +1,9 @@
 """
 Synthesis as a durable job: one day's ingest + Observer + Synthesizer + save,
-checkpointed after each stage by the job engine (a day too big for one Observer call has one step per chunk, then a merge step) (wisen/jobs.py). If the
-process dies after the Observer, the rerun starts at the Synthesizer. A saved
+checkpointed after each stage by the job engine (a day too big for one Observer call has one step per chunk, then a merge step) (wisen/jobs.py). The
+Observer's output is saved to the local store before the Synthesizer runs, so
+a failed Synthesizer still leaves it. If the process dies after the Observer,
+the rerun starts at the Synthesizer. A saved
 day queues that day's Gardener run (wisen/gardener/loop.py).
 
 `synthesize_day` is the one entry for a day's run (the CLI, the launchd
@@ -19,7 +21,7 @@ from wisen.ingestion.pipeline import ingest_all, ingest_sessions
 from wisen.jobs import Job, JobContext, JobEngine, PermanentFailure, get_engine
 from wisen.llm import get_model
 from wisen.store import get_store
-from wisen.synthesis import agent
+from wisen.synthesis import agent, search_observer
 from wisen.synthesis.schema import DayObservation, Reflection
 
 
@@ -48,6 +50,14 @@ async def _enqueue_garden(engine: JobEngine, date: str) -> Job:
                                 rerun=_skipped_for_a_key(prior))
 
 
+async def _save_observation(date: str, observation: DayObservation, mode: str, model: str, chunks: int) -> None:
+    observer_model, prompt_hash = agent.observer_identity(mode, model)
+    trace = search_observer.latest_trace(date) if mode == "search" else None
+    await get_store().upsert_observation(
+        date, observation.model_dump(mode="json"), mode=mode, model=observer_model,
+        prompt_hash=prompt_hash, chunks=chunks, trace=trace)
+
+
 async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
     date = args["date"]
     try:
@@ -62,6 +72,7 @@ async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
     result = await ingest_all(date)
     # Search mode reads the day through tools, so it never packs it into chunks;
     # `agent.observe` is where the mode picks the Observer.
+    chunks = 1
     plan = None if observer_mode == "search" else agent.plan_observer(result, date, yesterday_doc)
     if plan is None or len(plan.prompts) == 1:  # search mode, or a day that fits: one call
         observation = await ctx.step(
@@ -70,6 +81,7 @@ async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
     else:
         print(f"  [Stage 1] Day too big for one call: {len(plan.prompts)} parts, "
               f"{plan.split} sessions cut by turns.")
+        chunks = len(plan.prompts)
         parts = [
             await ctx.step(f"observe-{i}", lambda prompt=prompt: agent.observe_part(prompt, model),
                            replay_safe=True, output=DayObservation)
@@ -78,6 +90,10 @@ async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
         observation = await ctx.step(
             "observe-merge", lambda: agent.merge_observations(parts, date, model),
             replay_safe=True, output=DayObservation)
+    # Replay-safe: the save is an upsert by date. Local only, never uploaded.
+    await ctx.step(
+        "save-observation", lambda: _save_observation(date, observation, observer_mode, model, chunks),
+        replay_safe=True)
     reflection = await ctx.step(
         "synthesize", lambda: agent.reflect(observation, yesterday_doc, past_docs, date, model),
         replay_safe=True, output=Reflection,

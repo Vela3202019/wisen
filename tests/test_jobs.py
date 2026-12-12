@@ -137,7 +137,9 @@ async def check_kill_and_restart(tmp: str):
     (job,) = _rows(store, "SELECT id, state FROM jobs")
     assert job["state"] == "leased", job["state"]
     steps = {r["name"]: r["state"] for r in _rows(store, "SELECT name, state FROM job_steps")}
-    assert steps == {"observe": "done", "synthesize": "started"}, steps
+    assert steps == {"observe": "done", "save-observation": "done", "synthesize": "started"}, steps
+    # The Synthesizer died, and the day's observation is already saved.
+    assert len(_rows(store, "SELECT 1 FROM observations WHERE date = ?", DATE)) == 1
 
     # Rerun `wisen synthesize` for the same day: a new process (fresh worker
     # id), once the dead worker's lease has expired, resumes the same job.
@@ -171,7 +173,7 @@ async def check_kill_and_restart(tmp: str):
     jobs_mod._engine = None
     # Once the job is final its step outputs are dropped; names and times stay.
     outputs = _rows(store, "SELECT name, output FROM job_steps ORDER BY started_at")
-    assert [r["name"] for r in outputs] == ["observe", "synthesize", "save", "garden"], outputs
+    assert [r["name"] for r in outputs] == ["observe", "save-observation", "synthesize", "save", "garden"], outputs
     assert all(r["output"] is None for r in outputs), [dict(r) for r in outputs]
     print("✓ jobs: SIGKILL between Observer and Synthesizer resumes; Observer not re-run; one save")
 

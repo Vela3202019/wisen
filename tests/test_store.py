@@ -46,6 +46,27 @@ async def check_reflections(store: SqliteStore):
     print("✓ store: reflection round-trip, upsert-by-date, newest-first listing")
 
 
+async def check_observations(store: SqliteStore):
+    obs = {"day_summary": "first", "turn_corrections": [{"turn_id": "t1", "kind": "interruption"}]}
+    assert await store.get_observation("2026-10-16") is None
+    await store.upsert_observation("2026-10-16", obs, mode="full", model="m", prompt_hash="h1", chunks=1)
+    got = await store.get_observation("2026-10-16")
+    assert got["observation"] == obs and got["facts"] is None and got["trace"] is None, got
+    assert (got["mode"], got["model"], got["prompt_hash"], got["chunks"]) == ("full", "m", "h1", 1)
+    assert datetime.fromisoformat(got["saved_at"]).tzinfo is not None
+
+    # A re-run replaces the day's row, never adds one
+    trace = {"tool_calls": 3, "calls": [{"tool": "search"}]}
+    await store.upsert_observation("2026-10-16", {"day_summary": "second"}, mode="search", model="m2",
+                                   prompt_hash="h2", chunks=1, trace=trace)
+    await store.upsert_observation("2026-10-15", obs, mode="full", model="m", prompt_hash="h1", chunks=3)
+    got = await store.get_observation("2026-10-16")
+    assert got["observation"] == {"day_summary": "second"} and got["trace"] == trace and got["mode"] == "search"
+    assert [r["date"] for r in await store.list_observations()] == ["2026-10-16", "2026-10-15"]
+    assert (await store.list_observations())[1]["chunks"] == 3
+    print("✓ store: observation round-trip, upsert-by-date, trace column, listing")
+
+
 async def check_chat(store: SqliteStore):
     await store.create_chat_session("s1", "text", T0)
     await store.create_chat_session("s2", "text", T0)
@@ -159,6 +180,7 @@ async def main():
             assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert await store.ping()
         await check_reflections(store)
+        await check_observations(store)
         await check_chat(store)
         await check_voice(store)
         await check_user_isolation(Path(tmp) / "users.db")

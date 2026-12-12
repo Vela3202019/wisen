@@ -222,6 +222,24 @@ MIGRATIONS = [
         PRIMARY KEY (user_id, proposal_id, session_id)
     );
     """,
+    # 6: each day's Observer output, one row per day (local only; never
+    # uploaded). `observation` is the full DayObservation JSON, `facts` is
+    # left for the later DayFacts, `trace` is the search-mode run trace.
+    """
+    CREATE TABLE observations (
+        user_id     TEXT NOT NULL,
+        date        TEXT NOT NULL,
+        observation TEXT NOT NULL,
+        facts       TEXT,
+        mode        TEXT NOT NULL,
+        model       TEXT NOT NULL,
+        prompt_hash TEXT NOT NULL,
+        chunks      INTEGER NOT NULL,
+        trace       TEXT,
+        saved_at    TEXT NOT NULL,
+        PRIMARY KEY (user_id, date)
+    );
+    """,
 ]
 
 
@@ -284,6 +302,14 @@ class Store(Protocol):
         """Newest first; `before` keeps only dates strictly earlier than it."""
     async def upsert_reflection(self, doc: dict) -> None:
         """Insert or replace the reflection for doc["date"]."""
+
+    async def get_observation(self, date: str) -> dict | None:
+        """The day's saved Observer row (`observation`, `facts`, `trace` decoded), or None."""
+    async def list_observations(self) -> list[dict]:
+        """Newest first, without the `observation`, `facts` and `trace` bodies."""
+    async def upsert_observation(self, date: str, observation: dict, *, mode: str, model: str,
+                                 prompt_hash: str, chunks: int, trace: dict | None = None) -> None:
+        """Insert or replace the observation row for `date`."""
 
     async def chat_session_exists(self, session_id: str) -> bool: ...
     async def create_chat_session(self, session_id: str, kind: str, at: datetime) -> None: ...
@@ -386,6 +412,50 @@ class SqliteStore:
 
     async def upsert_reflection(self, doc: dict) -> None:
         await self._run(self._upsert_reflection, doc)
+
+    # ── observations ──────────────────────────────────────────────────────────
+
+    def _get_observation(self, date: str) -> dict | None:
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT * FROM observations WHERE user_id = ? AND date = ?", (self.user_id, date)
+            ).fetchone()
+        if not row:
+            return None
+        out = dict(row)
+        for key in ("observation", "facts", "trace"):
+            out[key] = json.loads(out[key]) if out[key] is not None else None
+        return out
+
+    async def get_observation(self, date: str) -> dict | None:
+        return await self._run(self._get_observation, date)
+
+    def _list_observations(self) -> list[dict]:
+        with closing(self._connect()) as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT date, mode, model, prompt_hash, chunks, saved_at FROM observations "
+                "WHERE user_id = ? ORDER BY date DESC", (self.user_id,))]
+
+    async def list_observations(self) -> list[dict]:
+        return await self._run(self._list_observations)
+
+    def _upsert_observation(self, date: str, observation: dict, mode: str, model: str,
+                            prompt_hash: str, chunks: int, trace: dict | None) -> None:
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                "INSERT INTO observations (user_id, date, observation, mode, model, prompt_hash, chunks, trace, saved_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (user_id, date) DO UPDATE SET observation = excluded.observation, "
+                "mode = excluded.mode, model = excluded.model, prompt_hash = excluded.prompt_hash, "
+                "chunks = excluded.chunks, trace = excluded.trace, saved_at = excluded.saved_at",
+                (self.user_id, date, json.dumps(observation, default=_json_default), mode, model, prompt_hash,
+                 chunks, json.dumps(trace, default=_json_default) if trace is not None else None,
+                 iso(datetime.now(UTC))),
+            )
+
+    async def upsert_observation(self, date: str, observation: dict, *, mode: str, model: str,
+                                 prompt_hash: str, chunks: int, trace: dict | None = None) -> None:
+        await self._run(self._upsert_observation, date, observation, mode, model, prompt_hash, chunks, trace)
 
     # ── chat sessions ─────────────────────────────────────────────────────────
 

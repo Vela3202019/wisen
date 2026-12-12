@@ -159,7 +159,9 @@ A real reflection, abridged:
 ## Privacy
 
 - **Stays on your machine:** raw transcripts, git history and agent configs
-  (wisen does not copy them), the SQLite file and your API keys.
+  (wisen does not copy them), the SQLite file (it also holds each day's
+  Observer notes, short quotes included, as reflections already have) and your
+  API keys.
 - **Goes to the model provider you pick:** excerpts of the day's sessions
   (what you typed up to 4,000 characters, agent text 1,000, tool output 200; longer
   turns keep their start and end; harness-injected messages are left out), up to 20 config
