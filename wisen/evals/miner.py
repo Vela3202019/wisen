@@ -121,7 +121,7 @@ def detector_version() -> str:
 
 
 def normalized_detector_version() -> str:
-    return f"{detector_version()}:normalized-v2"
+    return f"{detector_version()}:normalized-v3"
 
 
 def normalized_predictions(session: NormalizedSession) -> Iterator[tuple[int, Detector | None]]:
@@ -132,6 +132,8 @@ def normalized_predictions(session: NormalizedSession) -> Iterator[tuple[int, De
             continue
         if turn.user_text is None:
             rejection = turn.content if TOOL_REJECTION_MARKER in turn.content and "[tool_result]" in turn.content else ""
+            if turn.content.lstrip().startswith("[tool_result]") and not rejection:
+                continue  # Pi: the whole turn is tool output, however many lines it has
             text = "\n".join(line for line in turn.content.splitlines() if not line.startswith("[tool_result]"))
         else:
             rejection = turn.content if turn.tool_rejected else ""

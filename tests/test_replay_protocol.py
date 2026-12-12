@@ -298,6 +298,26 @@ def test_normalized_miner_does_not_count_claude_tool_output_as_user_text():
     ]
 
 
+def test_normalized_miner_does_not_count_pi_tool_output_as_user_turns():
+    def turn(role, content, seconds):
+        return Turn(role=role, content=content, timestamp=NOW + timedelta(seconds=seconds))
+
+    turns = [
+        turn("user", "Run the test suite", 0),
+        turn("assistant", "running", 5),
+        turn("user", "[tool_result] 3 passed\nNo, wait: 1 failed\nstop here", 10),
+        turn("user", "[tool_result] second output\nundo this", 12),
+        turn("user", "now fix it", 20),
+        turn("user", f"[tool_result] out\n{miner.TOOL_REJECTION_MARKER}", 30),
+    ]
+    session = NormalizedSession(session_id="pi-test", source="pi", project_path="/demo", project_name="demo",
+                                date=NOW.date().isoformat(), started_at=NOW, ended_at=turns[-1].timestamp,
+                                turns=turns, metadata=compute_metadata(turns), raw_source_path="/local")
+    assert list(miner.normalized_predictions(session)) == [
+        (0, None), (4, "rephrase-storm"), (5, "tool-rejection"),
+    ]  # (4) is a follow-up to a typed turn 20s earlier, not to tool output
+
+
 def test_field_difference_in_differences_keeps_unknown_separate():
     def row(cohort, days, exposed, corrections):
         return {"cohort": cohort, "date": (NOW + timedelta(days=days)).date(),
