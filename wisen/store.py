@@ -15,6 +15,7 @@ import asyncio
 import json
 import os
 import sqlite3
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, suppress
 from datetime import UTC, datetime
@@ -240,12 +241,30 @@ MIGRATIONS = [
         PRIMARY KEY (user_id, date)
     );
     """,
+    # 7: every stored Reflection in the new shape (wisen/synthesis/legacy.py).
+    lambda conn: convert_reflections(conn),
 ]
 
 
-def migrate(conn: sqlite3.Connection, component: str, migrations: list[str]) -> None:
+def convert_reflections(conn: sqlite3.Connection) -> Counter:
+    """Convert every stored Reflection to the new shape, in the caller's
+    transaction. A Reflection already in it is left alone. Returns the counts."""
+    from wisen.synthesis.legacy import convert  # imported here: the migration runs once
+
+    stats: Counter = Counter()
+    for user_id, date, doc in conn.execute("SELECT user_id, date, doc FROM reflections").fetchall():
+        old = json.loads(doc)
+        new = convert(old, stats)
+        if new is not old:
+            conn.execute("UPDATE reflections SET doc = ? WHERE user_id = ? AND date = ?",
+                         (json.dumps(new), user_id, date))
+    return stats
+
+
+def migrate(conn: sqlite3.Connection, component: str, migrations: list) -> None:
     """Apply the `migrations` this file has not seen yet, each with its version
-    bump in one transaction. The version is read under the write lock, so two
+    bump in one transaction. A migration is SQL text, or a function that takes
+    the connection. The version is read under the write lock, so two
     processes opening the file at once cannot both apply the same step."""
     conn.execute("CREATE TABLE IF NOT EXISTS schema_version (component TEXT PRIMARY KEY, version INTEGER NOT NULL)")
     while True:
@@ -259,8 +278,12 @@ def migrate(conn: sqlite3.Connection, component: str, migrations: list[str]) -> 
             if version >= len(migrations):
                 conn.commit()
                 return
-            for statement in _statements(migrations[version]):
-                conn.execute(statement)
+            step = migrations[version]
+            if callable(step):
+                step(conn)
+            else:
+                for statement in _statements(step):
+                    conn.execute(statement)
             conn.execute(
                 "INSERT INTO schema_version (component, version) VALUES (?, ?) "
                 "ON CONFLICT (component) DO UPDATE SET version = excluded.version",
