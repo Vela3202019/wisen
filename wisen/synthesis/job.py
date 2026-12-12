@@ -60,8 +60,10 @@ async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
     # Ingested once per run, however many chunks there are. Only the
     # Observer's outputs are journaled, never the raw sessions it read.
     result = await ingest_all(date)
-    plan = agent.plan_observer(result, date, yesterday_doc)
-    if len(plan.prompts) == 1:  # a day that fits: one call, as always
+    # Search mode reads the day through tools, so it never packs it into chunks;
+    # `agent.observe` is where the mode picks the Observer.
+    plan = None if observer_mode == "search" else agent.plan_observer(result, date, yesterday_doc)
+    if plan is None or len(plan.prompts) == 1:  # search mode, or a day that fits: one call
         observation = await ctx.step(
             "observe", lambda: agent.observe(result, date, yesterday_doc, model),
             replay_safe=True, output=DayObservation)

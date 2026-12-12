@@ -3,6 +3,7 @@ Observer chunking and merge (no model call). Run from the repo root:
   python3 -m tests.test_observer_chunks
 """
 import asyncio
+import os
 from datetime import UTC, datetime, timedelta
 
 from wisen.ingestion.normalizer import NormalizedSession, Turn, compute_metadata
@@ -196,7 +197,7 @@ class _Ctx:
         return await fn()
 
 
-def _run_job(result):
+def _run_job(result, mode="full"):
     calls = []
 
     async def ingest(date):
@@ -212,7 +213,15 @@ def _run_job(result):
             return MergedText(mood_signals_user="U", mood_signals_agent="A", commit_drift="D", day_summary="S")
         return _obs(topics_raw=[f"t{len(calls)}"])
 
+    async def fake_search_observe(res, date, yesterday, model):
+        calls.append("search")
+        return _obs(topics_raw=["searched"])
+
+    from wisen.synthesis import search_observer
     saved = (job.ingest_all, agent.load_history, agent._generate, job.get_model, agent._build_synthesizer_context)
+    saved_search, saved_mode = search_observer.observe, os.environ.get("WISEN_OBSERVER_MODE")
+    search_observer.observe = fake_search_observe
+    os.environ["WISEN_OBSERVER_MODE"] = mode
     job.ingest_all, agent.load_history, agent._generate, job.get_model = ingest, history, fake_generate, lambda: "m"
 
     class Stop(Exception):
@@ -231,6 +240,11 @@ def _run_job(result):
     finally:
         job.ingest_all, agent.load_history, agent._generate, job.get_model, _ = saved
         agent.reflect = real_reflect
+        search_observer.observe = saved_search
+        if saved_mode is None:
+            os.environ.pop("WISEN_OBSERVER_MODE")
+        else:
+            os.environ["WISEN_OBSERVER_MODE"] = saved_mode
     return [n for n in ctx.steps if n.startswith("observe")], calls
 
 
@@ -249,6 +263,20 @@ def test_big_day_is_one_step_per_chunk_then_merge_with_one_ingest():
         agent.OBSERVER_BUDGET_CHARS = old
     assert steps == ["observe-1", "observe-2", "observe-3", "observe-merge"], steps
     assert calls == ["ingest", "DayObservation", "DayObservation", "DayObservation", "MergedText"], calls
+
+
+def test_search_mode_on_a_big_day_is_one_search_observe_step_never_chunks():
+    result = IngestResult(sessions=[_session(c, h) for c, h in (("a", 9), ("b", 10), ("c", 11))])
+    old = agent.OBSERVER_BUDGET_CHARS
+    try:
+        _small_budget(_fixed(result) + agent._PART_HEADER_ALLOWANCE + len(agent._format_session(result.sessions[0])) + 50)
+        assert len(agent.plan_observer(result, DATE, None).prompts) > 1  # full mode would chunk this day
+        steps, calls = _run_job(result, mode="search")
+        full_steps, _ = _run_job(result, mode="full")
+    finally:
+        agent.OBSERVER_BUDGET_CHARS = old
+    assert steps == ["observe"] and calls == ["ingest", "search"], (steps, calls)
+    assert full_steps == ["observe-1", "observe-2", "observe-3", "observe-merge"], full_steps
 
 
 if __name__ == "__main__":
