@@ -66,10 +66,9 @@ TOOLS_PROMPT = """
 
 ## Your tools
 
-The day's sessions are not in this conversation. Four tools read them, each for one job. Their
-descriptions say what each returns. A turn id is in the reply of search_turns and
-read_session_turns. When you have read what you need, reply with the DayObservation as one JSON
-object.
+The sessions of the day are not in this conversation. Four tools read them.
+
+When you have read what you need, reply with the DayObservation as one JSON object.
 """
 
 
@@ -277,32 +276,35 @@ class SearchTools:
 
 TOOL_SPECS = {
     "list_sessions": (
-        ("One index line per session of the day: id, agent, project, start–end time, typed turns, "
-        "tool calls, counts of rejections (rej), interruptions (int), correction words (corr) and "
-        "fast follow-ups (fast), the agent's turns (agent), the mean typed-prompt length in "
-        "characters from the first third of the session to the last (len), agent hedges (hedge), "
-        "the tools and skills used with counts (used), then the first typed message. The counts are "
-        "made by code and exact. Filters by metadata only; never searches text."), {
+        ("Returns one index line for each session of the day. A line has the id, the agent, the project, "
+        "the start and end time, and the first typed message. A line also has these counts: typed "
+        "turns, tool calls, rejections (rej), interruptions (int), correction words (corr), and fast "
+        "follow-ups (fast). It also has the agent turns (agent), the agent hedges (hedge), and the "
+        "tools and skills used, with counts (used). "
+        "The mean length of the typed prompts, in characters, goes from the first third of the session "
+        "to the last third (len). Code makes the counts, and they are exact. The tool filters by "
+        "metadata only. It never searches text."), {
         "type": "object", "properties": {
             "agent": {"type": "string", "description": "claude-code, codex, cursor, ..."},
             "project": {"type": "string", "description": "part of the project name"},
             "start": {"type": "string", "description": "HH:MM: sessions that end at or after it"},
             "end": {"type": "string", "description": "HH:MM: sessions that start at or before it"}}}),
     "search_turns": (
-        ("Keyword or regex match over the text of the day's turns. Up to 20 hits in time order, each "
-        "`id <turn id> <session> #<position> <time> <speaker>: <text around the match>`. The scope "
-        "`tool` covers tool calls (`[tool calls] Bash, Skill:name`) and tool output. Never reads by "
-        "position."), {
+        ("Matches a keyword or a regex against the text of the turns of the day. Returns up to 20 hits "
+        "in time order. A hit is `id <turn id> <session> #<position> <time> <speaker>: <text around the "
+        "match>`. The scope `tool` covers tool calls (`[tool calls] Bash, Skill:name`) and tool output. "
+        "The tool never reads by position."), {
         "type": "object", "properties": {
             "query": {"type": "string"},
             "scope": {"type": "string", "enum": [*_SCOPES, DEFAULT_SCOPE], "description": f"default {DEFAULT_SCOPE}"},
             "session": {"type": "string", "description": "limit to one session id, e.g. s3"}},
         "required": ["query"]}),
     "read_session_turns": (
-        ("The turns of one session by position, both ends included (from = to is one turn), each "
-        "with its time and, for a typed turn, `[user-turn-id <id>]`. Positions start at 0. Long "
-        "turns are cut and the cut is marked: a typed turn to its first and last 2,000 characters, "
-        "an agent turn to 1,000, tool output to 200; full=true gives the whole text. Never searches."), {
+        ("Returns the turns of one session by position. Both ends are included, and from = to is one "
+        "turn. Each turn has its time. A typed turn also has `[user-turn-id <id>]`. Positions start at 0. "
+        "The tool cuts long turns and marks each cut. It keeps the first and last 2,000 characters of a "
+        "typed turn, 1,000 characters of an agent turn, and 200 characters of tool output. With "
+        "full=true, the tool returns the whole text. It never searches."), {
         "type": "object", "properties": {
             "session": {"type": "string"},
             "from": {"type": "integer", "description": "first position, from 0"},
@@ -310,10 +312,10 @@ TOOL_SPECS = {
             "full": {"type": "boolean", "description": "uncut text; default false"}},
         "required": ["session", "from", "to"]}),
     "read_day_context": (
-        ("One kind of day context. `configs`: the agent config files. `yesterday`: yesterday's "
-        "Reflection. `commits`: the day's git commits. `stats`: the day's totals, tools and skills, "
-        "and commits against sessions per repo. `config_diff`: the config files committed to git "
-        "that day, with their diffs. Never session data."), {
+        ("Returns one kind of day context. `configs`: the agent config files. `yesterday`: yesterday's "
+        "Reflection. `commits`: the git commits of the day. `stats`: the totals of the day, the tools "
+        "and skills, and commits against sessions for each repo. `config_diff`: the config files that "
+        "git committed that day, with their diffs. It never returns session data."), {
         "type": "object", "properties": {"kind": {"type": "string", "enum": list(_CONTEXT_KINDS)}},
         "required": ["kind"]}),
 }
