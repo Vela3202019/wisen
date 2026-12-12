@@ -28,24 +28,27 @@ async def main():
     print(f"\n{'='*60}")
     print(f"Date:            {reflection.date}")
     print(f"Alignment:       {reflection.alignment_score:.2f} ({reflection.alignment_label})")
-    print(f"\nYour mood:       {reflection.your_mood.label}")
-    print(f"  {reflection.your_mood.summary}")
+    print(f"\nYour mood:       {reflection.user_mood.label}")
+    print(f"  {reflection.user_mood.summary}")
     print(f"\nAgent mood:      {reflection.agent_mood.label}")
     print(f"  {reflection.agent_mood.summary}")
-    print(f"\nYour question:   {reflection.your_question.question}")
-    print(f"\nTopics ({len(reflection.mind_map_nodes)}):")
-    for n in sorted(reflection.mind_map_nodes, key=lambda x: -x.weight):
+    if reflection.aha:
+        print(f"\nAha:             {reflection.aha.title}")
+        print(f"  {reflection.aha.detail}")
+    for q in reflection.core_questions:
+        print(f"\nCore question:   {q.question} [{q.status}, since {q.first_seen}]")
+    print(f"\nTopics ({len(reflection.topics)}):")
+    for n in sorted(reflection.topics, key=lambda x: -x.weight):
         new_tag = " [NEW]" if n.is_new else ""
         print(f"  {n.weight:.2f}  {n.topic}{new_tag}")
-    if reflection.friction_points:
-        print(f"\nFriction ({len(reflection.friction_points)}):")
-        for f in reflection.friction_points:
-            print(f"  [{f.type}] {f.description}")
+    if reflection.frictions:
+        print(f"\nFrictions ({len(reflection.frictions)}):")
+        for f in reflection.frictions:
+            print(f"  [{f.kind}, {f.status}] {f.title}: {f.detail}")
     if reflection.recommendations:
         print("\nRecommendations:")
         for r in reflection.recommendations:
             print(f"  → [{r.target}] {r.action}")
-    print(f"\nSynthesis context:\n{reflection.synthesis_context}")
     print(f"{'='*60}")
     print("\nSaved to the local store's reflections.")
 

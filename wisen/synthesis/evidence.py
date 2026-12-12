@@ -9,13 +9,23 @@ compacted; the record must not hold an address that leads nowhere.
 
 Two checks, both complete (Rule 2): an id is in a set, and a string is in a text.
 Whether the quote supports the claim is a meaning check and is not made here.
+
+The Reflection gets the same check one step later (`keep_verified_reflection`):
+every evidence field names one of today's key moments and quotes it.
 """
 import re
 
 from wisen.ingestion.pipeline import IngestResult
 from wisen.synthesis import agent as full_agent
 from wisen.synthesis import facts
-from wisen.synthesis.schema import DayObservation
+from wisen.synthesis.schema import (
+    CoreQuestion,
+    DayObservation,
+    KeyMoment,
+    ReflectionDraft,
+)
+
+MAX_CORE_QUESTIONS = 2
 
 _QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 _ID_MARKER = re.compile(r"\[user-turn-id (\w+)\]")
@@ -62,3 +72,34 @@ def keep_verified(observation: DayObservation, texts: dict[str, str], shown: set
     dropped = len(observation.key_moments) - len(kept)
     observation.key_moments = kept
     return dropped
+
+
+def _supported(item, moments: list[KeyMoment]) -> bool:
+    """Is the item's id one of the key moments, and its quote in that moment's quote?"""
+    return any(m.turn_id == item.evidence_turn_id and quote_in_text(item.quote, m.quote) for m in moments)
+
+
+def keep_verified_reflection(draft: ReflectionDraft, moments: list[KeyMoment]) -> dict:
+    """Check the evidence of every evidence field of the draft against today's key moments.
+    A friction or a core question that fails is dropped. The aha and the two moods keep their
+    text and lose their quote and id. Core questions past the cap are dropped.
+    Returns the counts, for the trace."""
+    frictions = [f for f in draft.frictions if _supported(f, moments)]
+    questions = [q for q in draft.core_questions if _supported(q, moments)]
+    counts = {
+        "frictions_dropped": len(draft.frictions) - len(frictions),
+        "core_questions_dropped": len(draft.core_questions) - len(questions),
+        "evidence_removed": [],
+    }
+    draft.frictions = frictions
+    over: list[CoreQuestion] = questions[MAX_CORE_QUESTIONS:]
+    draft.core_questions = questions[:MAX_CORE_QUESTIONS]
+    counts["core_questions_over_cap"] = len(over)
+    for name in ("aha", "user_mood", "agent_mood"):
+        item = getattr(draft, name)
+        if item is not None and not _supported(item, moments):
+            item.quote = item.evidence_turn_id = ""
+            counts["evidence_removed"].append(name)
+    counts["frictions_kept"] = len(draft.frictions)
+    counts["core_questions_kept"] = len(draft.core_questions)
+    return counts

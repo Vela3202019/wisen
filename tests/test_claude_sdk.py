@@ -147,7 +147,7 @@ def test_gardener_skips_when_the_subscription_is_unusable():
     async def garden():
         store = SqliteStore(Path(tempfile.mkdtemp(prefix="wisen-nosub-")) / "garden.db", "local")
         for d in (before, day):
-            await store.upsert_reflection({"date": d, "recommendations": [rec], "friction_points": []})
+            await store.upsert_reflection({"date": d, "recommendations": [rec], "frictions": []})
         engine = JobEngine(store, loop.HANDLERS)
         return await engine.run_until_done((await engine.enqueue("garden", {"date": day})).id)
 
@@ -277,7 +277,7 @@ def test_chat_streams_through_the_bridge():
 
     class Store:
         async def list_reflections(self, limit=7, before=None):
-            return [{"date": "2026-11-10", "alignment_score": 73, "synthesis_context": "a calm day"}]
+            return [{"date": "2026-11-10", "alignment_score": 73, "alignment_label": "aligned"}]
 
         async def get_reflection(self, date):
             return None

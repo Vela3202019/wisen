@@ -468,7 +468,7 @@ def test_gardener_skips_without_a_key():
     async def garden():
         store = SqliteStore(Path(tempfile.mkdtemp(prefix="wisen-nokey-")) / "garden.db", "local")
         for d in (before, day):
-            await store.upsert_reflection({"date": d, "recommendations": [rec], "friction_points": []})
+            await store.upsert_reflection({"date": d, "recommendations": [rec], "frictions": []})
         engine = JobEngine(store, loop.HANDLERS)
         return await engine.run_until_done((await engine.enqueue("garden", {"date": day})).id)
 
@@ -511,7 +511,7 @@ def test_gardener_runs_again_once_the_key_is_set():
         async def garden():
             store = SqliteStore(Path(tempfile.mkdtemp(prefix="wisen-rekey-")) / "garden.db", "local")
             for d in (before, day):
-                await store.upsert_reflection({"date": d, "recommendations": [rec], "friction_points": []})
+                await store.upsert_reflection({"date": d, "recommendations": [rec], "frictions": []})
             jobs_mod._engine = JobEngine(store, loop.HANDLERS)
             with _env(WISEN_MODEL="openai:gpt-5.6-terra", OPENAI_API_KEY=None):
                 skipped = await synthesis_job.garden_day(day)

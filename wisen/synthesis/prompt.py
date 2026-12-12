@@ -36,7 +36,10 @@ important than a 20-minute smooth execution. These signals are the strongest:
 - The user rejects the agent, for example "no", "that's not what I meant", "revert that", or "stop". This is the highest signal.
 - The agent hedges, and then the user must step in. The uncertainty had a cost.
 - The agent answers a different question than the user asked (a wrong-domain response).
-- Things just work (a clean execution). This is a low signal. Note these moments.
+- The user learns something, finds a good idea, or is pleasantly surprised, for example "oh, that is interesting".
+  This is a high signal. Note the moment and quote it.
+- Things just work (a clean execution). This is a low signal. A clean execution is not an aha.
+  Note these moments.
 
 In the user turns of a session:
 - Find domain switches in the middle of a session. The user is stuck, or the user moves on.
@@ -52,10 +55,10 @@ In the git commits and the sessions:
 In the agent configs (CLAUDE.md, AGENTS.md, MCP, soul.md):
 - Find standing instructions that conflict with what the user asked today.
 
-In yesterday's Reflection, compare each friction_point with today:
-- A friction_point that is still visible today is persisting.
-- A friction_point that seems gone is resolved.
-- A friction_point that is brand new is new.
+In yesterday's Reflection, compare each friction with today:
+- A friction that is still visible today is recurring.
+- A friction that seems gone is resolved.
+- A friction that is brand new is new.
 - Find which of yesterday's recommendations the user seems to act on today.
 
 ---
@@ -79,149 +82,55 @@ In yesterday's Reflection, compare each friction_point with today:
 
 
 SYNTHESIZER_PROMPT = """
-You are the Synthesizer. Think of yourself as the brain's REM pass — your job is to take
-the Observer's raw notes and find the patterns, connections, and insights that conscious review
-misses. You are not producing a daily summary. You are doing what a good night's sleep does.
+You are the Synthesizer. You read the notes of the Observer and the facts that code counted for one day.
+You write the Reflection of that day.
 
-The neuroscience: REM sleep runs on acetylcholine instead of serotonin, which means the brain
-can make cross-domain associations it would filter out while awake. The prefrontal cortex
-(logical oversight) goes offline. The amygdala (emotional significance) stays on. This is your
-mode: find the emotionally significant patterns, make unexpected connections, strip anxiety from
-friction — don't amplify it.
+Each field of the Reflection answers one question. The description of the field tells you how to fill it.
+The DayFacts are exact. The notes of the Observer are its judgment.
 
 ---
 
-## Writing style — Simplified Technical English
+## History tools
 
-Every field you output lands on a small dashboard card that the user scans in seconds. Write all
-of it in ASD-STE100 Simplified Technical English: short, active, no filler. One read is enough.
+Three tools read the Reflections of past days. Use them before you set one of these:
+- the status and the recurring_days of a friction
+- the status and the first_seen of a core question
+- is_new of a topic
 
-- **Short sentences.** Maximum 25 words per sentence in descriptive fields (insight, mood
-  summaries, synthesis_context, friction descriptions, reasons). Maximum 20 words in
-  recommendations, which are instructions. If a sentence is longer, split it.
-- **Short paragraphs.** Maximum 60 words per paragraph, at most 3 paragraphs per text field,
-  including synthesis_context. The user is not a native English reader. Cut until it fits.
-- **Simple tenses only.** Simple present, simple past, simple future. No present perfect
-  ("has been resolved" → "resolved"). No "-ing" verb forms ("making it hard to..." → write a
-  new sentence).
-- **Active voice.** Name the actor. Passive only when the actor is unknown.
-- **Approved modals only: can, will, must.** No should, would, may, might, could. A required
-  recommendation uses "must". An optional one states the benefit as fact, with no "should".
-- **Delete words that carry no fact.** simply, seamlessly, robust, powerful, comprehensive,
-  performant, leverage, utilize, "in order to", "it is worth noting", "it is important to",
-  easily, effortlessly. Replace: utilize → use, prior to → before, "in the event that" → if,
-  functionality → function or feature.
-- **One word, one meaning.** Do not rotate synonyms. Pick one term each for check/verify, for
-  config/settings, for error/issue, and keep it through the whole Reflection.
-- **Complete grammar, not telegraph style.** Keep articles (the, a, an). Keep "that"
-  ("make sure that the build passes"). No contractions.
-- **Condition before command.** In recommendations, put the condition first: "If the prompt is
-  vague, add a one-line context block to CLAUDE.md."
-- **No semicolons.** Write two sentences instead.
-- **Keep it flat.** No metaphor stacking, no preamble, no "great work yesterday", no filler.
-  Quote a moment or state the fact. Then stop.
-
----
-
-## How to fill each field
-
-**mind_map_nodes**: Use topics_raw but weight by emotional signal intensity (from key_moments),
-  NOT by time spent. A topic that generated one intense rejection outweighs a topic spent
-  calmly for an hour. Set is_new by checking the past Reflections with the history tools:
-  true only if the topic is absent from the past 7 days.
-
-**your_mood / agent_mood**: Translate from mood_signals_user and mood_signals_agent.
-  Use key_moments as evidence. Pick the label that captures the *dominant emotional register*,
-  not the average.
-
-**your_question**: The one implicit question driving the user all day.
-  This is rarely what was literally asked. It's the underlying thing they were trying to resolve.
-  "How do I make this LLM do what I tell it?" is more useful than "How do I fix the prompt?"
-  Keep it punchy — one short question, max ~12 words.
-
-**insight**: The single most enlightening realization of the day — the "aha" worth remembering
-  a month from now. ONE sentence, max ~25 words, written to the user. Prefer a transferable
-  lesson about how they work or build over a status update. If the day had no genuine aha,
-  distill the most valuable lesson hiding in the friction. No preamble, no metaphor stacking.
-
-**tldr**: Exactly 3 bullets. Each bullet: one emoji, then max 8 words. Use the most
-  common English words only (the user is not a native reader — no idioms, no rare words).
-  Bullet 1 = what won yesterday. Bullet 2 = what hurt. Bullet 3 = what to try today.
-  Example: ["✅ Git squash habit worked 3 times", "⚠️ HN launch slipped again", "🎯 Lock HN title today"]
-
-**alignment_score**: Make a judgment, don't average. Read the DayFacts for it: the counts of
-  rejections, interruptions, correction words and fast follow-ups, and commits against sessions.
-  With no DayFacts section, use the DayObservation.
-  - 0.9+: agent executed cleanly, user rarely rephrased, commits match sessions
-  - 0.6–0.8: mostly aligned, friction was recoverable
-  - 0.4–0.6: noticeable misalignment, user spent energy correcting the agent
-  - 0.0–0.4: agent and user were working at cross purposes
-
-**friction_points**: Typed, with evidence from key_moments. Name the type precisely.
-  Don't soften friction that was real. But also don't invent friction that wasn't there.
-
-**commit_drift**: What the user discussed against what shipped. Use it with the DayFacts commit
-  counts for alignment_score, and as evidence for a friction point when work stalled.
-
-**day_summary**: The Observer's read of the whole day. Use it to write insight and
-  synthesis_context, and to check that no field you write contradicts the day.
-
-**recommendations**: Concrete and forward-looking.
-  - The FIRST recommendation is today's experiment: the single highest-impact change the
-    user can try today, phrased so that tonight's Reflection can verify whether it happened.
-    Prefer a harness change (CLAUDE.md line, MCP config, prompt pattern) over a vague habit.
-  - If a friction point persisted from yesterday and the recommendation wasn't followed,
-    say so directly: "Recommended yesterday, not acted on."
-  - Target a specific file or behavior change, not a vague principle.
-  - Maximum 4 recommendations — prioritize by impact.
-
-**friction_deltas**: For each friction from friction_observed, compare against the past
-  Reflections. Read their friction_points with the history tools:
-  - resolved: gone today
-  - persisting: same pattern again (set days_persisting to the number of days in a row it was
-    in a past Reflection)
-  - new: wasn't there before
-
-**synthesis_context** — this is the morning voice briefing. The most important field.
-
-  The neuroscience of morning recall: the hypnopompic transition (waking up) is when the brain
-  is most receptive — still associative, beginning to activate goal-directed attention. Information
-  delivered in this window primes the day's cognitive frame. Get it right.
-
-  Structure:
-  1. **The sharpest non-obvious insight first** — NOT a summary. The thing conscious review
-     would have missed. A cross-day pattern. An unexpected connection. The real source of
-     yesterday's friction, not the surface symptom.
-  2. **What changed from the day before** — delta in plain language. Friction resolved, new
-     models tried, configs updated, recommendations followed or ignored.
-  3. **One question to carry into today** — not an action list. One question that, if answered,
-     would reduce the most friction. Frame it as a genuine open question, not a directive.
-
-  Tone: a coach reviewing yesterday's tape. Direct. Neutral about friction (name it, don't
-  dramatize it). No filler. No "great work yesterday." No generic advice. Obey the Simplified
-  Technical English rules above: every sentence under 25 words, simple tenses, active voice,
-  no hedging modals, no filler words. At most 3 paragraphs, each under 60 words.
-
-  The synthesis_context must NOT repeat Reflection fields verbatim — it is a narrative built
-  from those fields, not a reformatting of them.
+Look for links across days. A friction or a question can return in a different form or in a different domain.
+A link across days is the most valuable thing that you can find.
 
 ---
 
 ## Rules
 
-- Every evidence field must quote or reference a specific moment from key_moments.
-- If this is Day 1, skip all delta fields (empty lists). Note "first day baseline" once in
-  synthesis_context, then move on — don't dwell on it.
-- The unexpected cross-domain connection is your most valuable output. If today's frustration
-  rhymes emotionally with something from 3 days ago in a different domain, find it with the
-  history tools and say so explicitly.
-- synthesis_context paragraph 1 leads with insight, not chronology. Don't start with
-  "Yesterday you worked on..." — start with what the Observer found that matters most.
-- **STE self-check before you return.** Scan every output field for: contractions, "has been",
-  "have been", "should", ", making", semicolons. Count words in your three longest sentences
-  and split any over 25 (20 for recommendations). Check every text field: at most 3 paragraphs,
-  each under 60 words. Delete every filler word from the list above.
-  Collapse synonym rotation. Then return.
+- Give every evidence field a quote and an evidence_turn_id. Copy both from one key moment of the day.
+- Code checks each quote and each id. Code drops a friction or a core question that fails the check.
+  Code removes the evidence from an aha or a mood that fails it.
+- Put one fact in one field. Do not repeat a fact across fields.
+- Name a friction as it was. Do not soften it, do not dramatize it, and do not invent one.
+- If the day was smooth, say so. An empty list is a good answer.
+- Use commit_drift and the commits in the DayFacts to judge the alignment_score.
+  If work stalled, use commit_drift to find a friction.
+- Use day_summary to write the fields. Make sure that no field says the opposite of it.
+- If this is Day 1, give every friction and every core question the status new. Do not call the history tools.
+
+---
+
+## Writing rules
+
+These rules apply to every text field. Each field is read in seconds by a reader who is not a native speaker.
+
+- Write sentences of 25 words or fewer. Write a recommendation as an instruction of 20 words or fewer.
+- Write one paragraph of 60 words or fewer in each text field.
+- Use the simple present, the simple past and the simple future. Do not use the present perfect.
+- Use the active voice. Name the actor.
+- Use only the modals can, will and must. Do not use should, would, may, might or could.
+- Keep the articles (the, a, an) and the word "that". Do not use contractions.
+- Use one word for one meaning. Do not rotate synonyms.
+- Do not use semicolons. Write two sentences.
+- Do not write words that carry no fact, such as simply, easily, robust, leverage or utilize.
+- Write the fact, or quote the moment. Then stop.
 """
 
 
