@@ -147,7 +147,7 @@ def test_reflect_checks_the_draft_sets_the_code_fields_and_counts_in_the_trace()
     agent._run_synthesizer, history_tools.TRACE_DIR = fake, tmp
     try:
         store = SqliteStore(tmp / "wisen.db", "local")
-        facts_ = facts.DayFacts(date=DATE, sessions=[], repos=[], tools={}, skills={}, config_changes=[],
+        facts_ = facts.DayFacts(date=DATE, sessions=[], repos=[], tools={}, skills={}, models_by_agent={}, config_changes=[],
                                 configs_without_history=0)
         reflection = asyncio.run(agent.reflect(obs, facts_, DATE, "m", store))
     finally:
