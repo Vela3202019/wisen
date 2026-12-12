@@ -55,11 +55,17 @@ async def test_claude_code():
                              "input": {"skill": "commit-msg"}}], "a2"),
         ev(6, "user", [{"type": "tool_result", "tool_use_id": "t2", "content": "ok"}], "u3"),
         ev(7, "assistant", [{"type": "text", "text": "Done."}], "a3"),
+        # a copy of the API request: the whole conversation again, with no timestamp
+        {"type": "api-request-blob", "sessionId": "s1", "hash": "h",
+         "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}]}},
+        {"type": "api-request-blob", "sessionId": "s1", "hash": "h2",
+         "message": {"role": "user", "content": [{"type": "text", "text": "fix it"}]}},
     ])
     [s] = await collect(claude_code)
     assert tools(s) == ["Read", "Skill:commit-msg"], tools(s)  # tool-only messages are kept, not lost
     assert [t.content for t in s.turns if t.role == "assistant"] == ["Looking.", "Done."]
     assert s.turns[1].has_tool_call
+    assert len(s.turns) == 5 and s.ended_at.isoformat() == ts(7), "api-request-blob events are not turns"
     print("ok: claude-code tool calls, with the skill's name")
 
 

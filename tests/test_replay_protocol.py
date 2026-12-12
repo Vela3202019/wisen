@@ -285,7 +285,7 @@ def test_normalized_miner_does_not_count_claude_tool_output_as_user_text():
     turns = _events_to_turns([
         event([{"type": "tool_result", "content": "command output\nNo, ignore this"}], 0),
         event("Run the test suite", 0.5),
-        event([{"type": "tool_result", "content": f"command output\n{miner.TOOL_REJECTION_MARKER}"}], 2),
+        event([{"type": "tool_result", "content": f"{miner.TOOL_REJECTION_MARKER}. The tool use was rejected."}], 2),
         event([{"type": "tool_result", "content": "command output\nordinary output"},
                {"type": "text", "text": "No, use the integration suite"}], 3),
     ])
@@ -296,6 +296,58 @@ def test_normalized_miner_does_not_count_claude_tool_output_as_user_text():
     assert list(miner.normalized_predictions(session)) == [
         (1, None), (2, "tool-rejection"), (3, "explicit-correction"),
     ]
+
+
+def test_normalized_miner_counts_a_marker_only_where_the_event_is_real():
+    from wisen.ingestion.normalizer import interruption_turn
+    marker, interrupted = miner.TOOL_REJECTION_MARKER, "[Request interrupted by user"
+
+    def event(content, minutes):
+        return {"message": {"role": "user", "content": content},
+                "timestamp": (NOW + timedelta(minutes=10 * minutes)).isoformat()}
+
+    def run(source, turns):
+        session = NormalizedSession(session_id="q", source=source, project_path="/demo", project_name="demo",
+                                    date=NOW.date().isoformat(), started_at=NOW, ended_at=turns[-1].timestamp,
+                                    turns=turns, metadata=compute_metadata(turns), raw_source_path="/local")
+        return [p for _, p in miner.normalized_predictions(session)]
+
+    # Claude Code: a result that quotes the marker (a grep of the source) or a message that quotes it is not a hit
+    assert run("claude-code", _events_to_turns([
+        event([{"type": "tool_result", "content": f'connectors/claude_code.py:86:TOOL_REJECTION_MARKER = "{marker}"'}], 0),
+        event(f'the marker is "{interrupted} for tool use]" in the transcript', 1),
+        event([{"type": "tool_result", "content": f"{marker}. The tool use was rejected."}], 2),
+        event(f"  \n{interrupted} for tool use]", 3),
+    ])) == [None, "tool-rejection", "interruption"]  # the quoting result is skipped as tool output
+    # Pi: a result line quoting the marker mid-output is not a rejection; the result that starts with it is
+    assert run("pi", [
+        Turn(role="user", content=f"[tool_result] out\n{marker}", timestamp=NOW),
+        Turn(role="user", content=f"[tool_result] {marker}. The tool use was rejected.", timestamp=NOW + timedelta(minutes=10)),
+    ]) == ["tool-rejection"]
+    # Pi and Codex write an interruption as the whole turn
+    assert run("pi", [interruption_turn(NOW), interruption_turn(NOW + timedelta(minutes=10))]) == ["interruption"] * 2
+    assert run("codex", [Turn(role="user", content="see " + interrupted + "]", timestamp=NOW, user_text="see " + interrupted + "]"),
+                         interruption_turn(NOW + timedelta(minutes=10))]) == [None, "interruption"]
+
+
+def test_normalized_miner_does_not_count_pi_tool_output_as_user_turns():
+    def turn(role, content, seconds):
+        return Turn(role=role, content=content, timestamp=NOW + timedelta(seconds=seconds))
+
+    turns = [
+        turn("user", "Run the test suite", 0),
+        turn("assistant", "running", 5),
+        turn("user", "[tool_result] 3 passed\nNo, wait: 1 failed\nstop here", 10),
+        turn("user", "[tool_result] second output\nundo this", 12),
+        turn("user", "now fix it", 20),
+        turn("user", f"[tool_result] {miner.TOOL_REJECTION_MARKER}. The tool use was rejected.", 30),
+    ]
+    session = NormalizedSession(session_id="pi-test", source="pi", project_path="/demo", project_name="demo",
+                                date=NOW.date().isoformat(), started_at=NOW, ended_at=turns[-1].timestamp,
+                                turns=turns, metadata=compute_metadata(turns), raw_source_path="/local")
+    assert list(miner.normalized_predictions(session)) == [
+        (0, None), (4, "rephrase-storm"), (5, "tool-rejection"),
+    ]  # (4) is a follow-up to a typed turn 20s earlier, not to tool output
 
 
 def test_field_difference_in_differences_keeps_unknown_separate():

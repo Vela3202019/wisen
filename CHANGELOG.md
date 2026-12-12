@@ -23,6 +23,24 @@ All notable changes to wisen are recorded here. The format follows
   `sample-replays`, `sample-turns`, `label-queue`, `label`, `calibrate`,
   `rejudge` and `failures`. See the [replay eval protocol](docs/replay-eval.md).
 
+### Changed
+
+- The Observer is given each day's facts, counted by code: per session, the typed
+  and agent turns, tool calls, rejections, interruptions, correction words, fast
+  follow-ups, prompt length (first third against last), agent hedges and the tools
+  and skills used; per day, commits against sessions per repo and the config files
+  committed to git. Search mode gets them as `list_sessions` columns and the new
+  `read_context` kinds `stats` and `config_diff`; full mode gets the session lines
+  as one block. They are saved with the day's observation (`wisen observations`).
+
+### Fixed
+
+- Claude Code transcripts no longer count the `api-request-blob` copies of earlier
+  messages as turns: they doubled tool calls and typed turns and gave a session an
+  end time of "now".
+- Pi tool output is no longer read as typed turns by the correction detectors, which
+  over-counted fast follow-ups. The detector version is now `normalized-v3`.
+
 ## [0.3.1] - 2026-11-23
 
 ### Changed

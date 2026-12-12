@@ -177,12 +177,17 @@ def _build_observer_context(
 ) -> str:
     """The Observer's input. `chat_texts` replaces the day's formatted chat
     sessions (one chunk of them); `part_header` says which part of the day it is."""
+    from wisen.synthesis import facts  # facts imports this module
+
     sections = [part_header] if part_header else []
 
     if chat_texts is None:
         chat_texts = [_format_session(s) for s in _day_sessions(result, date)]
     if chat_texts:
         sections.append("## Chat Sessions\n\n" + "\n\n---\n\n".join(chat_texts))
+
+    if block := facts.session_block(result, date):
+        sections.append(block)
 
     git_sessions = [s for s in result.sessions if s.source == "git" and s.date == date]
     if git_sessions:

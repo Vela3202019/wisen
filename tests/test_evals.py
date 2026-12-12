@@ -70,6 +70,24 @@ def test_detectors():
         print(f"✓ detectors: {detectors}")
 
 
+def test_quoted_markers_are_not_detections():
+    with tempfile.TemporaryDirectory() as tmp:
+        claude_dir = Path(tmp)
+        quoted_result = [{
+            "type": "tool_result",
+            "content": 'connectors/claude_code.py:86:TOOL_REJECTION_MARKER = "The user doesn\'t want to proceed with this tool use"',
+        }]
+        _write_transcript(claude_dir, [
+            _event("user", "grep for the markers", "2026-07-01T10:00:00Z"),
+            _event("assistant", "searching", "2026-07-01T10:00:10Z"),
+            _event("user", quoted_result, "2026-07-01T10:05:00Z"),
+            _event("user", 'the harness writes "[Request interrupted by user]" when you press escape', "2026-07-01T10:20:00Z"),
+        ])
+        scans = _scan(claude_dir)
+        assert len(scans) == 1 and scans[0].cases == [], [c.detector for c in scans[0].cases]
+        print("✓ a quoted marker is not a detection")
+
+
 def test_no_false_positives():
     with tempfile.TemporaryDirectory() as tmp:
         claude_dir = Path(tmp)
@@ -359,6 +377,7 @@ def test_replay_error_result():
 
 if __name__ == "__main__":
     test_detectors()
+    test_quoted_markers_are_not_detections()
     test_no_false_positives()
     test_case_bank_roundtrip()
     test_metrics()

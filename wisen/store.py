@@ -308,7 +308,8 @@ class Store(Protocol):
     async def list_observations(self) -> list[dict]:
         """Newest first, without the `observation`, `facts` and `trace` bodies."""
     async def upsert_observation(self, date: str, observation: dict, *, mode: str, model: str,
-                                 prompt_hash: str, chunks: int, trace: dict | None = None) -> None:
+                                 prompt_hash: str, chunks: int, trace: dict | None = None,
+                                 facts: dict | None = None) -> None:
         """Insert or replace the observation row for `date`."""
 
     async def chat_session_exists(self, session_id: str) -> bool: ...
@@ -440,22 +441,25 @@ class SqliteStore:
         return await self._run(self._list_observations)
 
     def _upsert_observation(self, date: str, observation: dict, mode: str, model: str,
-                            prompt_hash: str, chunks: int, trace: dict | None) -> None:
+                            prompt_hash: str, chunks: int, trace: dict | None, facts: dict | None) -> None:
         with closing(self._connect()) as conn, conn:
             conn.execute(
-                "INSERT INTO observations (user_id, date, observation, mode, model, prompt_hash, chunks, trace, saved_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "INSERT INTO observations (user_id, date, observation, facts, mode, model, prompt_hash, chunks, trace, saved_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT (user_id, date) DO UPDATE SET observation = excluded.observation, "
+                "facts = excluded.facts, "
                 "mode = excluded.mode, model = excluded.model, prompt_hash = excluded.prompt_hash, "
                 "chunks = excluded.chunks, trace = excluded.trace, saved_at = excluded.saved_at",
-                (self.user_id, date, json.dumps(observation, default=_json_default), mode, model, prompt_hash,
+                (self.user_id, date, json.dumps(observation, default=_json_default),
+                 json.dumps(facts, default=_json_default) if facts is not None else None, mode, model, prompt_hash,
                  chunks, json.dumps(trace, default=_json_default) if trace is not None else None,
                  iso(datetime.now(UTC))),
             )
 
     async def upsert_observation(self, date: str, observation: dict, *, mode: str, model: str,
-                                 prompt_hash: str, chunks: int, trace: dict | None = None) -> None:
-        await self._run(self._upsert_observation, date, observation, mode, model, prompt_hash, chunks, trace)
+                                 prompt_hash: str, chunks: int, trace: dict | None = None,
+                                 facts: dict | None = None) -> None:
+        await self._run(self._upsert_observation, date, observation, mode, model, prompt_hash, chunks, trace, facts)
 
     # ── chat sessions ─────────────────────────────────────────────────────────
 
