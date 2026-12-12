@@ -58,7 +58,7 @@ from wisen.proposals import (
     Proposals,
     expire_proposal_job,
 )
-from wisen.store import SqliteStore, convert_reflections, migrate
+from wisen.store import SqliteStore, backup_database, convert_reflections, migrate
 from wisen.synthesis.legacy import convert
 
 SESSION_TTL = timedelta(days=30)
@@ -169,15 +169,21 @@ MIGRATIONS = [
 
 
 def _convert_results(conn: sqlite3.Connection) -> None:
-    convert_reflections(conn)
+    convert_reflections(conn, "cloud")
+    changed = []
     for user_id, key, body in conn.execute(
             "SELECT user_id, key, body FROM packets WHERE packet_type = 'result'").fetchall():
         old = json.loads(body)
         new = convert(old)
         if new is not old:
             new["packet_id"] = content_id(new)
-            conn.execute("UPDATE packets SET body = ?, packet_id = ? WHERE user_id = ? AND packet_type = 'result' "
-                         "AND key = ?", (json.dumps(new), new["packet_id"], user_id, key))
+            changed.append((json.dumps(new), new["packet_id"], user_id, key))
+    if changed:
+        backup = backup_database(conn, "cloud")
+        print(f"  [mailbox] converting {len(changed)} stored result packets to the new shape; "
+              f"the database before the change is saved as {backup}")
+        conn.executemany("UPDATE packets SET body = ?, packet_id = ? WHERE user_id = ? AND packet_type = 'result' "
+                         "AND key = ?", changed)
 
 
 class Conflict(ValueError):

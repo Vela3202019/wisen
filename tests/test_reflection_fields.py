@@ -286,6 +286,35 @@ def test_opening_a_store_converts_every_reflection_once():
     print("✓ store: opening an old file converts the Reflections of every user, once")
 
 
+def test_the_database_is_copied_before_the_conversion_and_only_when_there_is_something_to_convert():
+    import io
+    from contextlib import redirect_stdout
+    path = _old_store([("local", OLD), ("other", {**OLD, "date": "2026-07-05"})])
+    before = sqlite3.connect(path).execute("SELECT doc FROM reflections ORDER BY user_id, date").fetchall()
+    out = io.StringIO()
+    with redirect_stdout(out):
+        SqliteStore(path, "local")
+    (bak,) = path.parent.glob("wisen.db.bak-*")
+    assert re.fullmatch(r"wisen\.db\.bak-core6-\d{8}T\d{6}Z", bak.name), bak.name
+    assert oct(bak.stat().st_mode & 0o777) == "0o600"
+    assert str(bak) in out.getvalue()                                       # the log line says where it is
+    saved = sqlite3.connect(bak)
+    assert saved.execute("SELECT doc FROM reflections ORDER BY user_id, date").fetchall() == before   # the old shape
+    assert saved.execute("SELECT version FROM schema_version WHERE component = 'core'").fetchone()[0] == len(MIGRATIONS) - 1
+    saved.close()
+    out = io.StringIO()
+    with redirect_stdout(out):
+        SqliteStore(path, "local")                                          # already converted: nothing to do
+    assert len(list(path.parent.glob("wisen.db.bak-*"))) == 1 and out.getvalue() == ""
+    new_path = _old_store([("local", convert(OLD))])                         # old file, but already in the new shape
+    SqliteStore(new_path, "local")
+    assert not list(new_path.parent.glob("wisen.db.bak-*"))
+    fresh = Path(tempfile.mkdtemp()) / "wisen.db"
+    SqliteStore(fresh, "local")                                             # a new file has nothing to convert
+    assert not list(fresh.parent.glob("wisen.db.bak-*"))
+    print("✓ store: a backup before the conversion, once, only when a Reflection needs converting")
+
+
 def test_server_result_packets_and_mirrored_rows_are_converted():
     path = Path(tempfile.mkdtemp()) / "wisen.db"
     Mailbox(path, sender=None)

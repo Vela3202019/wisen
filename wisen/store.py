@@ -246,19 +246,45 @@ MIGRATIONS = [
 ]
 
 
-def convert_reflections(conn: sqlite3.Connection) -> Counter:
+def convert_reflections(conn: sqlite3.Connection, component: str = "core") -> Counter:
     """Convert every stored Reflection to the new shape, in the caller's
-    transaction. A Reflection already in it is left alone. Returns the counts."""
+    transaction. A Reflection already in it is left alone. Returns the counts.
+    Before the first change the database is copied next to itself, once."""
     from wisen.synthesis.legacy import convert  # imported here: the migration runs once
 
     stats: Counter = Counter()
+    changed = []
     for user_id, date, doc in conn.execute("SELECT user_id, date, doc FROM reflections").fetchall():
         old = json.loads(doc)
         new = convert(old, stats)
         if new is not old:
-            conn.execute("UPDATE reflections SET doc = ? WHERE user_id = ? AND date = ?",
-                         (json.dumps(new), user_id, date))
+            changed.append((json.dumps(new), user_id, date))
+    if changed:
+        backup = backup_database(conn, component)
+        print(f"  [store] converting {len(changed)} stored Reflections to the new shape; "
+              f"the database before the change is saved as {backup}")
+        conn.executemany("UPDATE reflections SET doc = ? WHERE user_id = ? AND date = ?", changed)
     return stats
+
+
+def backup_database(conn: sqlite3.Connection, component: str) -> Path:
+    """Copy the database next to itself as `<name>.bak-<component><schema version>-<UTC timestamp>`
+    (for example `wisen.db.bak-core6-20261212T101500Z`), with the SQLite backup API (a plain file
+    copy would miss what is still in the WAL). The version is the one the file is at now, before
+    the migration step that called this. Made once per component and version."""
+    file = conn.execute("PRAGMA database_list").fetchone()[2]
+    version = conn.execute("SELECT version FROM schema_version WHERE component = ?", (component,)).fetchone()[0]
+    path = Path(file)
+    if made := sorted(path.parent.glob(f"{path.name}.bak-{component}{version}-*")):
+        return made[0]      # this step already saved the file (a retry, or its second conversion)
+    backup = path.with_name(f"{path.name}.bak-{component}{version}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}")
+    fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)     # the same privacy as the database
+    os.close(fd)
+    # A second, read-only connection: the migration's own connection holds the write lock, and a backup
+    # from it waits for itself. In WAL mode a reader sees the file as it was when the migration began.
+    with closing(sqlite3.connect(f"file:{file}?mode=ro", uri=True)) as source, closing(sqlite3.connect(backup)) as dest:
+        source.backup(dest)
+    return backup
 
 
 def migrate(conn: sqlite3.Connection, component: str, migrations: list) -> None:
