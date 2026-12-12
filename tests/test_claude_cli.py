@@ -118,6 +118,67 @@ def test_parse_schema_violation():
         raise AssertionError("expected validation error for missing required field")
 
 
+def _failing_cli(stdout: str, stderr: str):
+    """`claude -p` exits 1 with this stdout/stderr; the login probe says logged in."""
+    def run(cmd, **kw):
+        if cmd[1:3] == ["auth", "status"]:
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"loggedIn": True}), stderr="")
+        return SimpleNamespace(returncode=1, stdout=stdout, stderr=stderr)
+    return run
+
+
+def _failure_message(stdout: str, stderr: str) -> str:
+    real = subprocess.run
+    subprocess.run = _failing_cli(stdout, stderr)
+    try:
+        claude_cli.run_structured("sys", "user", DayObservation)
+    except RuntimeError as e:
+        return str(e)
+    finally:
+        subprocess.run = real
+    raise AssertionError("expected RuntimeError")
+
+
+def test_failure_reason_from_stdout():
+    """The CLI writes its error to stdout; stderr is empty. The error says why."""
+    msg = "API Error: 529 overloaded_error"
+    result = {"type": "result", "subtype": "error_during_execution", "is_error": True, "result": msg}
+    with _env(WISEN_SYNTH_MODEL=None):
+        array = _failure_message(json.dumps([{"type": "system", "subtype": "init"}, result]), "")
+        assert "exited 1" in array and msg in array, array
+        single = _failure_message(json.dumps(result), "")
+        assert "exited 1" in single and msg in single, single
+        capped = _failure_message(json.dumps({**result, "result": "Z" * 2000}), "")
+        assert capped.count("Z") == 500, len(capped)
+        # An error result wins over unrelated stderr noise.
+        both = _failure_message(json.dumps(result), "warning: noisy")
+        assert msg in both and "noisy" not in both, both
+    print("✓ run_structured: a non-zero exit reports the result event's error from stdout")
+
+
+def test_failure_reason_falls_back():
+    with _env(WISEN_SYNTH_MODEL=None):
+        stderr_only = _failure_message("", "Error: something on stderr")
+        assert "something on stderr" in stderr_only, stderr_only
+        garbage = _failure_message("segfault " * 100 + "THE END", "")
+        assert garbage.endswith("THE END") and "exited 1" in garbage, garbage
+        no_error = _failure_message(json.dumps([{"type": "result", "is_error": False}]), "boom")
+        assert "boom" in no_error, no_error
+    print("✓ run_structured: with no error event, falls back to stderr, then the stdout tail")
+
+
+def test_parse_error_result():
+    """A zero-exit run whose result event is an error reports that message."""
+    blob = json.dumps([{"type": "result", "is_error": True, "result": "Credit balance is too low"}])
+    try:
+        _parse_result(blob, DayObservation)
+    except ValueError as e:
+        assert "Credit balance is too low" in str(e), e
+    else:
+        raise AssertionError("expected ValueError for an error result")
+    print("✓ parse: an is_error result raises with the CLI's message")
+
+
 def test_extract_no_json():
     try:
         _extract_json_object("sorry, I cannot do that")
@@ -477,7 +538,10 @@ if __name__ == "__main__":
     test_parse_json_with_prose_and_fences()
     test_parse_missing_result()
     test_parse_schema_violation()
+    test_parse_error_result()
     test_extract_no_json()
+    test_failure_reason_from_stdout()
+    test_failure_reason_falls_back()
     test_model_name_strips_prefix()
     test_default_is_subscription()
     test_cli_problem()

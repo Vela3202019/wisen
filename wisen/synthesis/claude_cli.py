@@ -35,6 +35,7 @@ CLI_PREFIX = "claude-cli:"
 # for its latest Sonnet. WISEN_SYNTH_MODEL=api runs it on [model].model instead.
 DEFAULT_SYNTH_MODEL = "claude-cli:sonnet"
 _TIMEOUT_S = 300
+_ERROR_CHARS = 500
 # Disable agentic tools so the model answers directly instead of exploring.
 _DISALLOWED = (
     "Bash,Read,Write,Edit,Glob,Grep,Task,WebFetch,WebSearch,Skill,ToolSearch,"
@@ -119,16 +120,35 @@ def _extract_json_object(text: str) -> str:
     return m.group(0)
 
 
+def _result_event(stdout: str) -> dict | None:
+    """The `type: "result"` event of a `claude -p --output-format json` payload (a JSON
+    array of events, sometimes one object); None when stdout has none."""
+    data = json.loads(stdout)
+    events = data if isinstance(data, list) else [data]
+    return next((e for e in events if isinstance(e, dict) and e.get("type") == "result"), None)
+
+
+def _failure_reason(proc) -> str:
+    """Why a non-zero `claude -p` run failed. The CLI writes its error to stdout, in the
+    result event (`is_error: true`); fall back to stderr, then to the end of stdout."""
+    try:
+        event = _result_event(proc.stdout)
+    except ValueError:
+        event = None
+    if event and event.get("is_error") and event.get("result"):
+        return str(event["result"])[:_ERROR_CHARS]
+    if proc.stderr.strip():
+        return proc.stderr.strip()[:_ERROR_CHARS]
+    return proc.stdout.strip()[-_ERROR_CHARS:]
+
+
 def _parse_result(stdout: str, output_type: type[T]) -> T:
     """Extract the model's text result from a `claude -p --output-format json` payload
     and validate its JSON body into output_type. Raises on missing/invalid output."""
-    data = json.loads(stdout)
-    events = data if isinstance(data, list) else [data]
-    result_text = next(
-        (e.get("result") for e in events
-         if isinstance(e, dict) and e.get("type") == "result"),
-        None,
-    )
+    event = _result_event(stdout)
+    if event and event.get("is_error"):
+        raise ValueError(f"claude -p reported an error: {str(event.get('result'))[:_ERROR_CHARS]}")
+    result_text = event.get("result") if event else None
     if not result_text:
         raise ValueError("no result text in claude -p response")
     return output_type.model_validate_json(_extract_json_object(result_text))
@@ -173,7 +193,7 @@ def run_structured(system_prompt: str, user_prompt: str, output_type: type[T]) -
             # in one line, and fail the job instead of retrying it.
             if (problem := _probe_cli()) in _PERMANENT:
                 raise PermanentFailure(problem)
-            last_err = RuntimeError(f"claude -p exited {proc.returncode}: {proc.stderr[:500]}")
+            last_err = RuntimeError(f"claude -p exited {proc.returncode}: {_failure_reason(proc)}")
             continue
         try:
             return _parse_result(proc.stdout, output_type)
