@@ -259,11 +259,12 @@ def test_observer_turns_and_stratified_negatives(tmp_path, monkeypatch):
     async def generate(_system, prompt, _schema, _model):
         assert f"[user-turn-id {key}]\nYou: No, add" in prompt
         return DayObservation(mood_signals_user="x", mood_signals_agent="x", topics_raw=[], key_moments=[],
-                              commit_drift="", config_changes_observed=[], friction_observed=[],
-                              yesterday_recs_followed=[], yesterday_recs_ignored=[], model_usage_observed=[],
+                              commit_drift="", friction_observed=[],
+                              yesterday_recs_followed=[], yesterday_recs_ignored=[],
                               day_summary="x", turn_corrections=[TurnCorrection(turn_id=key, kind="explicit-correction")])
 
     monkeypatch.setattr(agent, "_generate", generate)
+    monkeypatch.setattr("wisen.synthesis.search_observer.TRACE_DIR", tmp_path / "traces")
     monkeypatch.setattr("wisen.ingestion.pipeline.ingest_all", load)
     labels = calibration.Labels(SqliteStore(tmp_path / "wisen.db", "local"))
     result = asyncio.run(calibration.sample_turns(labels, [session.date], "turns", n=2))

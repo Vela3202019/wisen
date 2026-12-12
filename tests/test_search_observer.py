@@ -101,138 +101,138 @@ def test_list_sessions_does_not_search_or_read():
     print("✓ list_sessions: marks nothing as seen")
 
 
-# ── search ──
+# ── search_turns ──
 
 def test_search_scopes():
     t = _tools()
-    assert "no match" == t.search("sorry", scope="typed")
-    assert t.search("sorry", scope="agent").count("\n") == 0 and "Agent:" in t.search("sorry", scope="agent")
-    assert "no match" == t.search("ran fine", scope="agent")
-    assert "ran fine" in t.search("ran fine", scope="tool")
-    assert "no match" == t.search("ran fine")                                   # default typed+agent
-    assert "ran fine" in t.search("ran fine", scope="all")
-    assert "wrong file" in t.search("wrong file")                               # default includes typed
+    assert "no match" == t.search_turns("sorry", scope="typed")
+    assert t.search_turns("sorry", scope="agent").count("\n") == 0 and "Agent:" in t.search_turns("sorry", scope="agent")
+    assert "no match" == t.search_turns("ran fine", scope="agent")
+    assert "ran fine" in t.search_turns("ran fine", scope="tool")
+    assert "no match" == t.search_turns("ran fine")                                   # default typed+agent
+    assert "ran fine" in t.search_turns("ran fine", scope="all")
+    assert "wrong file" in t.search_turns("wrong file")                               # default includes typed
     try:
-        t.search("x", scope="everything")
+        t.search_turns("x", scope="everything")
     except search_observer.ToolError as e:
         assert "scope must be" in str(e)
     else:
         raise AssertionError
-    print("✓ search: typed / agent / tool / all, default typed+agent, bad scope refused")
+    print("✓ search_turns: typed / agent / tool / all, default typed+agent, bad scope refused")
 
 
 def test_search_is_regex_and_falls_back_to_literal():
     t = _tools()
-    assert "grep approach" in t.search(r"gr[eo]p\s+approach")
-    assert t.search("(unclosed") == "no match"
-    print("✓ search: regex, invalid regex searched literally")
+    assert "grep approach" in t.search_turns(r"gr[eo]p\s+approach")
+    assert t.search_turns("(unclosed") == "no match"
+    print("✓ search_turns: regex, invalid regex searched literally")
 
 
 def test_search_hit_shape_time_order_and_session_filter():
     t = _tools()
-    out = t.search("e", scope="all").splitlines()
+    out = t.search_turns("e", scope="all").splitlines()
     times = [line.split()[4] for line in out]
     assert times == sorted(times)
-    first = t.search("search tool", session="s1")
+    first = t.search_turns("search tool", session="s1")
     s = t.ids["s1"]
     assert first.startswith(f"id {agent.turn_id(s, 0)} s1 #0 09:00 You: ")
-    assert "s2" not in t.search("deploy", session="s1") and t.search("deploy", session="s2").startswith("id ")
-    print("✓ search: hit lines carry id, session, position, time, speaker; time order; session filter")
+    assert "s2" not in t.search_turns("deploy", session="s1") and t.search_turns("deploy", session="s2").startswith("id ")
+    print("✓ search_turns: hit lines carry id, session, position, time, speaker; time order; session filter")
 
 
 def test_search_snippet_around_match():
     long = _session("l", [_user("a" * 1000 + "NEEDLE" + "b" * 1000)])
     t = SearchTools(IngestResult(sessions=[long]), DATE, None)
-    out = t.search("NEEDLE")
+    out = t.search_turns("NEEDLE")
     text = out.split("You: ", 1)[1]
     assert "NEEDLE" in text and 290 <= len(text.strip("…")) <= 310 and text.startswith("…") and text.endswith("…")
-    print("✓ search: about 300 characters around the match")
+    print("✓ search_turns: about 300 characters around the match")
 
 
 def test_search_caps_at_20_and_says_how_many_more():
     turns = [_user(f"needle {i}", minute=i) for i in range(27)]
     t = SearchTools(IngestResult(sessions=[_session("n", turns)]), DATE, None)
-    out = t.search("needle").splitlines()
+    out = t.search_turns("needle").splitlines()
     assert len(out) == HIT_CAP + 1 and out[-1] == "7 more, narrow the query"
     assert len(t.seen) == HIT_CAP                           # only the returned hits are seen
-    exactly = SearchTools(IngestResult(sessions=[_session("n", turns[:20])]), DATE, None).search("needle")
+    exactly = SearchTools(IngestResult(sessions=[_session("n", turns[:20])]), DATE, None).search_turns("needle")
     assert "more" not in exactly
-    print("✓ search: 20 hits, then 'N more, narrow the query'")
+    print("✓ search_turns: 20 hits, then 'N more, narrow the query'")
 
 
-# ── read_turns ──
+# ── read_session_turns ──
 
 def test_read_turns_capped_matches_full_mode_view():
     t = _tools()
     s = t.ids["s1"]
-    capped = t.read_turns("s1", 0, len(s.turns) - 1)
+    capped = t.read_session_turns("s1", 0, len(s.turns) - 1)
     for i, turn in enumerate(s.turns):
         for _, text in agent._turn_parts(turn):
             assert text in capped, i
     assert "…[cut " in capped and "x" * 2000 not in capped        # the agent turn is capped like full mode
     assert f"[user-turn-id {agent.turn_id(s, 2)}]" in capped
-    print("✓ read_turns: default view is _turn_parts, ids as full mode marks them")
+    print("✓ read_session_turns: default view is _turn_parts, ids as full mode marks them")
 
 
 def test_read_turns_full_is_uncut():
     t = _tools()
-    full = t.read_turns("s1", 3, 3, full=True)
+    full = t.read_session_turns("s1", 3, 3, full=True)
     assert "x" * 2000 in full and "cut" not in full
-    tool_full = t.read_turns("s1", 4, 4, full=True)
+    tool_full = t.read_session_turns("s1", 4, 4, full=True)
     assert "o" * 500 in tool_full
-    assert t.read_turns("s1", 4, 4) != tool_full                    # the capped view cuts tool output
-    short = t.read_turns("s1", 0, 0)
-    assert short.split("\n", 1)[1] == t.read_turns("s1", 0, 0, full=True).split("\n", 1)[1]
-    print("✓ read_turns: full=true is uncut, short turns read the same either way")
+    assert t.read_session_turns("s1", 4, 4) != tool_full                    # the capped view cuts tool output
+    short = t.read_session_turns("s1", 0, 0)
+    assert short.split("\n", 1)[1] == t.read_session_turns("s1", 0, 0, full=True).split("\n", 1)[1]
+    print("✓ read_session_turns: full=true is uncut, short turns read the same either way")
 
 
 def test_read_turns_single_turn_range_and_errors():
     t = _tools()
-    one = t.read_turns("s1", 2, 2)
+    one = t.read_session_turns("s1", 2, 2)
     assert one.count("You:") == 1 and "wrong file" in one and one.startswith("#2 09:02 [user-turn-id ")
     for args, needle in [(("s9", 0, 0), "unknown session"), (("s1", 3, 1), "after to"),
                          (("s1", 0, 99), "has 7 turns"), (("s1", -1, 2), "has 7 turns")]:
         try:
-            t.read_turns(*args)
+            t.read_session_turns(*args)
         except search_observer.ToolError as e:
             assert needle in str(e), e
         else:
             raise AssertionError(args)
-    print("✓ read_turns: from = to is one turn; bad session or range explained")
+    print("✓ read_session_turns: from = to is one turn; bad session or range explained")
 
 
 def test_read_turns_tracks_ids_and_opened_sessions():
     t = _tools()
-    t.read_turns("s1", 0, 2)
+    t.read_session_turns("s1", 0, 2)
     s = t.ids["s1"]
     assert {agent.turn_id(s, i) for i in range(3)} <= t.seen and t.opened == {"s1"}
-    print("✓ read_turns: records ids and the session opened")
+    print("✓ read_session_turns: records ids and the session opened")
 
 
-# ── read_context ──
+# ── read_day_context ──
 
 def test_read_context_kinds():
     t = _tools({"date": "2026-12-09", "alignment_score": 0.7, "alignment_label": "ok"})
-    assert "be brief" in t.read_context("configs")
-    assert "Yesterday's Reflection (2026-12-09)" in t.read_context("yesterday")
-    assert "fix: search tool" in t.read_context("commits")
-    assert "No baseline" in _tools().read_context("yesterday")
-    assert "wrong file" not in t.read_context("commits")
+    assert "be brief" in t.read_day_context("configs")
+    assert "Yesterday's Reflection (2026-12-09)" in t.read_day_context("yesterday")
+    assert "fix: search tool" in t.read_day_context("commits")
+    assert "No baseline" in _tools().read_day_context("yesterday")
+    assert "wrong file" not in t.read_day_context("commits")
     try:
-        t.read_context("sessions")
+        t.read_day_context("sessions")
     except search_observer.ToolError as e:
         assert "kind must be" in str(e)
     else:
         raise AssertionError
     assert t.seen == set()
-    print("✓ read_context: configs, yesterday, commits; no session data")
+    print("✓ read_day_context: configs, yesterday, commits; no session data")
 
 
 def test_call_turns_errors_into_text_and_traces():
     t = _tools()
-    assert t.call("read_turns", {"session": "s9", "from": 0, "to": 0}).startswith("error: unknown session")
-    t.call("search", {"query": "wrong"})
-    assert [c["tool"] for c in t.trace.calls] == ["read_turns", "search"]
+    assert t.call("read_session_turns", {"session": "s9", "from": 0, "to": 0}).startswith("error: unknown session")
+    t.call("search_turns", {"query": "wrong"})
+    assert [c["tool"] for c in t.trace.calls] == ["read_session_turns", "search_turns"]
     assert t.trace.calls[1]["args"] == {"query": "wrong"} and t.trace.calls[1]["reply_chars"] > 0
     print("✓ call: bad input is answered as text; every call is traced with its arguments")
 
@@ -241,7 +241,7 @@ def test_call_turns_errors_into_text_and_traces():
 
 def test_keep_seen_drops_unseen_turn_corrections():
     t = _tools()
-    t.read_turns("s1", 2, 2)
+    t.read_session_turns("s1", 2, 2)
     s = t.ids["s1"]
     seen_id, other_id = agent.turn_id(s, 2), agent.turn_id(s, 6)
     obs = DayObservation.model_validate({**_valid_observation(), "turn_corrections": [
@@ -250,7 +250,7 @@ def test_keep_seen_drops_unseen_turn_corrections():
         {"turn_id": "made-up", "kind": "tool-rejection"}]})
     assert t.keep_seen(obs) == 2
     assert [c.turn_id for c in obs.turn_corrections] == [seen_id]
-    t.search("grep approach")                                         # a search hit counts as seen too
+    t.search_turns("grep approach")                                         # a search hit counts as seen too
     obs2 = DayObservation.model_validate({**_valid_observation(), "turn_corrections": [
         {"turn_id": other_id, "kind": "explicit-correction"}]})
     assert t.keep_seen(obs2) == 0
@@ -294,7 +294,7 @@ def _run_sdk(fake: _FakeQuery, tools: SearchTools):
 def test_sdk_run_options_and_minimal_context():
     t = _tools()
     s = t.ids["s1"]
-    fake = _FakeQuery([("read_turns", {"session": "s1", "from": 2, "to": 2})],
+    fake = _FakeQuery([("read_session_turns", {"session": "s1", "from": 2, "to": 2})],
                       structured={**_valid_observation(), "turn_corrections": [
                           {"turn_id": agent.turn_id(s, 2), "kind": "explicit-correction"}]})
     with _no_config(), _env(WISEN_SYNTH_MODEL=None):
@@ -350,7 +350,7 @@ def test_observe_end_to_end_trace_and_filter():
     async def fake_run_sdk(tools):
         tools_holder["t"] = tools
         tools.call("list_sessions", {})
-        tools.call("read_turns", {"session": "s1", "from": 0, "to": 2})
+        tools.call("read_session_turns", {"session": "s1", "from": 0, "to": 2})
         s = tools.ids["s1"]
         return DayObservation.model_validate({**_valid_observation(), "turn_corrections": [
             {"turn_id": agent.turn_id(s, 2), "kind": "explicit-correction"},
@@ -369,7 +369,7 @@ def test_observe_end_to_end_trace_and_filter():
     (path,) = tmp.glob(f"{DATE}-*.json")
     trace = json.loads(path.read_text())
     assert trace["observer_mode"] == "search" and trace["turn_corrections_dropped"] == 1
-    assert [c["tool"] for c in trace["calls"]] == ["list_sessions", "read_turns"]
+    assert [c["tool"] for c in trace["calls"]] == ["list_sessions", "read_session_turns"]
     assert trace["calls"][1]["args"] == {"session": "s1", "from": 0, "to": 2}
     assert trace["sessions_in_day"] == 2 and trace["sessions_opened"] == ["s1"] and trace["coverage"] == 0.5
     assert trace["turns_read"] == 3 and "wall_s" in trace and "usage" in trace
@@ -388,11 +388,11 @@ def test_api_runner_has_the_same_four_tools():
     async def model(messages, info: AgentInfo):
         if not seen_tools:
             seen_tools.extend(sorted(x.name for x in info.function_tools))
-            return ModelResponse(parts=[ToolCallPart("read_turns", {"session": "s1", "from": 2, "to": 2})])
+            return ModelResponse(parts=[ToolCallPart("read_session_turns", {"session": "s1", "from": 2, "to": 2})])
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, _valid_observation())])
 
     obs, run = asyncio.run(search_observer._run_api(t, FunctionModel(model)))
-    assert seen_tools == ["list_sessions", "read_context", "read_turns", "search"]
+    assert seen_tools == ["list_sessions", "read_day_context", "read_session_turns", "search_turns"]
     assert t.trace.calls[0]["args"] == {"session": "s1", "from": 2, "to": 2} and obs.topics_raw
     assert run["runner"] == "pydantic-ai"
     print("✓ api runner: pydantic-ai agent with the same four tools")

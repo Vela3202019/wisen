@@ -30,8 +30,18 @@ All notable changes to wisen are recorded here. The format follows
   follow-ups, prompt length (first third against last), agent hedges and the tools
   and skills used; per day, commits against sessions per repo and the config files
   committed to git. Search mode gets them as `list_sessions` columns and the new
-  `read_context` kinds `stats` and `config_diff`; full mode gets the session lines
+  `read_day_context` kinds `stats` and `config_diff`; full mode gets the session lines
   as one block. They are saved with the day's observation (`wisen observations`).
+- The Observer prompt asks for judgment only. It no longer counts rejections, hedges,
+  prompt length, tool use, commit volume or config changes (code gives those), no longer
+  asks about "2-3 days ago" (it cannot see them), and defines the four correction kinds
+  as the detectors do. The search Observer's tools are now `list_sessions`,
+  `search_turns`, `read_session_turns` and `read_day_context`.
+- Every key moment carries a `turn_id`. Code drops a key moment whose turn the Observer
+  was not shown, or whose quote is not in that turn, and counts the drops in the
+  Observer trace (now saved in full mode too). `model_usage_observed` and
+  `config_changes_observed` are gone from the observation; the Synthesizer gets the
+  config changes from the day's facts.
 
 ### Fixed
 

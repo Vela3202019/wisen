@@ -77,10 +77,10 @@ def _poisoned_doc() -> dict:
     doc["notes"] = "CANARY_TOP_LEVEL_EXTRA"
     doc["raw_transcript"] = "CANARY_LEGACY_KEY"
     doc["observation"] = {
-        "key_moments": [{"session_source": "claude-code", "quote": "CANARY_KEY_MOMENT_QUOTE", "significance": "x"}],
+        "key_moments": [{"session_source": "claude-code", "turn_id": "t1", "quote": "CANARY_KEY_MOMENT_QUOTE", "significance": "x"}],
         "day_summary": "CANARY_DAY_SUMMARY",
     }
-    doc["key_moments"] = [{"session_source": "codex", "quote": "CANARY_KEY_MOMENT_QUOTE", "significance": "x"}]
+    doc["key_moments"] = [{"session_source": "codex", "turn_id": "t1", "quote": "CANARY_KEY_MOMENT_QUOTE", "significance": "x"}]
     doc["your_mood"]["raw_prompt"] = "CANARY_NESTED_EXTRA"
     return doc
 
@@ -233,9 +233,9 @@ def test_every_text_field_has_a_max_length():
 def test_observation_and_usage_packets():
     obs = DayObservation(
         mood_signals_user=f"terse; pasted {FAKE_KEY}", mood_signals_agent="careful",
-        topics_raw=["hooks"], key_moments=[{"session_source": "claude-code", "quote": QUOTE, "significance": "x"}],
-        commit_drift="none", config_changes_observed=[], friction_observed=[ABS_PATH],
-        yesterday_recs_followed=[], yesterday_recs_ignored=[], model_usage_observed=[],
+        topics_raw=["hooks"], key_moments=[{"session_source": "claude-code", "turn_id": "t1", "quote": QUOTE, "significance": "x"}],
+        commit_drift="none", friction_observed=[ABS_PATH],
+        yesterday_recs_followed=[], yesterday_recs_ignored=[],
         day_summary=f"Mailed {EMAIL}.",
     )
     out = egress.check(observation_packet(obs, "2026-10-17")).model_dump_json()
@@ -256,8 +256,8 @@ def test_packet_id_is_stable_content_hash():
     assert result_packet(changed)["packet_id"] != first["packet_id"]
     obs = DayObservation(
         mood_signals_user="terse", mood_signals_agent="careful", topics_raw=[], key_moments=[],
-        commit_drift="none", config_changes_observed=[], friction_observed=[],
-        yesterday_recs_followed=[], yesterday_recs_ignored=[], model_usage_observed=[], day_summary="ok",
+        commit_drift="none", friction_observed=[],
+        yesterday_recs_followed=[], yesterday_recs_ignored=[], day_summary="ok",
     )
     usage = {"collected_at": "2026-10-18T00:00:00+00:00", "claude": None, "codex": None}
     ids = {first["packet_id"], observation_packet(obs, "2026-10-17")["packet_id"], usage_packet(usage)["packet_id"]}

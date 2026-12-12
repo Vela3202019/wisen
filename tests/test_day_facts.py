@@ -209,30 +209,30 @@ def test_read_context_stats_and_config_diff():
         day = _day()
         day.configs = configs
         t = SearchTools(day, DATE, None)
-        stats = t.read_context("stats")
+        stats = t.read_day_context("stats")
         assert "3 sessions (2 claude-code, 1 codex)" in stats and "rej 1" in stats and "int 1" in stats
         assert "tools: Bash 2, Edit 1" in stats and "skills: ship 2, review 1" in stats
         assert "wisen: 2 commits, 5 files changed, 1 sessions" in stats
-        diff = t.read_context("config_diff")
+        diff = t.read_day_context("config_diff")
         assert "[proj]" in diff and "CLAUDE.md: modified (2 commits)" in diff and "AGENTS.md: added (1 commit)" in diff
         assert "2 config files are not in a git repo" in diff
         assert t.seen == set() and t.opened == set()
         try:
-            t.read_context("nope")
+            t.read_day_context("nope")
         except Exception as e:  # noqa: BLE001
             assert "stats" in str(e) and "config_diff" in str(e)
         else:
             raise AssertionError
-        assert "no config file was committed" in SearchTools(_day(), DATE, None).read_context("config_diff")
-    print("✓ search mode: read_context has stats and config_diff, and marks nothing as seen")
+        assert "no config file was committed" in SearchTools(_day(), DATE, None).read_day_context("config_diff")
+    print("✓ search mode: read_day_context has stats and config_diff, and marks nothing as seen")
 
 
 def test_search_scope_tool_finds_tool_and_skill_calls():
     t = SearchTools(_day(), DATE, None)
-    hits = t.search("Skill:review", scope="tool")
+    hits = t.search_turns("Skill:review", scope="tool")
     assert hits.count("\n") == 0 and "s1" in hits and "[tool calls] Edit, Bash, Skill:review" in hits, hits
-    assert "no match" == t.search("Skill:review")               # the default scope does not look at tool calls
-    assert "Skill:ship" in t.search("Skill:ship", scope="all")
+    assert "no match" == t.search_turns("Skill:review")               # the default scope does not look at tool calls
+    assert "Skill:ship" in t.search_turns("Skill:ship", scope="all")
     print("✓ search mode: tool and skill calls are found with scope=tool")
 
 
@@ -261,11 +261,11 @@ def test_saved_with_the_observation_and_holds_no_text():
         job.get_store = lambda: store
         obs = DayObservation(
             mood_signals_user="u", mood_signals_agent="a", topics_raw=[], key_moments=[], commit_drift="d",
-            config_changes_observed=[], friction_observed=[], yesterday_recs_followed=[],
-            yesterday_recs_ignored=[], model_usage_observed=[], day_summary="s")
+            friction_observed=[], yesterday_recs_followed=[],
+            yesterday_recs_ignored=[], day_summary="s")
         try:
             with _env(WISEN_SYNTH_MODEL="claude-cli:sonnet"):
-                asyncio.run(job._save_observation(DATE, obs, "full", "m", 1, _day()))
+                asyncio.run(job._save_observation(DATE, obs, "full", "m", 1, facts.day_facts(_day(), DATE)))
         finally:
             job.get_store = saved[0]
         row = asyncio.run(store.get_observation(DATE))

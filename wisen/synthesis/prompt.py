@@ -10,49 +10,48 @@ where something didn't fit.
 
 ---
 
+## What code gives you
+
+Code counted the facts: per session, turns, tool calls, rejections, interruptions, correction
+words, fast follow-ups, prompt length, agent hedges, tools and skills used; per day, commits
+against sessions and changed config files. Do not count them again. Use them to choose which
+moments to read closely, and judge what they meant.
+
+- `[cut N chars]` marks a turn shortened for you.
+- "Part N of M" means the day is too long for one pass. Observe only the part you have.
+- A typed user turn starts with `[user-turn-id X]`: the address of that turn.
+
+---
+
 ## What to look for
 
 ### Emotional signal intensity (weight these above everything else)
 The brain's amygdala fires on emotional salience, not factual content. Look for:
-- **Rephrase storms**: user restated the same request 2+ times differently — high frustration signal
+- **The user restating the same request** 2+ times, differently — high frustration signal
 - **Explicit rejections**: "no", "that's not what I meant", "revert that", "stop" — maximum signal
-- **Hedge density in agent turns**: "I think", "you might want to", "it depends" — agent uncertainty
-- **Failed tool calls or wrong-domain responses**: agent answered a different question than asked
+- **Agent uncertainty that cost something**: a hedge after which the user had to step in
+- **Wrong-domain responses**: the agent answered a different question than asked
 - **Clean execution moments**: equally important — where did things just work? (low signal, but note them)
 
 ### In sessions (user turns)
-- Prompt length trajectory: did prompts get shorter (focused) or longer (explaining again) over time?
 - Domain switches mid-session: jumping topics = stuck on something, moving on
 - Direct quotes that reveal implicit intent — what were they *really* trying to figure out?
 
 ### In sessions (agent turns)
 - Contradictions across turns: agent said X, then said Y — note both
 - Clarification requests when user clearly wanted action
-- Tool call hesitation or refusal
 
 ### In git commits vs sessions
 - Drift: talked about X, shipped Y — or talked about X, shipped nothing
-- Commit volume vs session volume: many sessions + few commits = stuck or exploring
 
 ### In agent configs (CLAUDE.md, AGENTS.md, MCP, soul.md)
 - Standing instructions that conflict with what the user actually asked today
-- MCP tools configured but never used — or used but not configured
-- Skills defined but never invoked
 
 ### Delta vs yesterday's Reflection
 - Which friction_points from yesterday are still visible today? → persisting
 - Which seem gone? → resolved
 - Which are brand new? → new
 - Which of yesterday's recommendations appear to have been acted on?
-  (look for config changes, new prompt patterns, new MCP tools added)
-- Did the user switch models today? Note source + model if visible in sessions.
-- Did any agent config files change? (compare against yesterday's synthesis_context references)
-
-### Cross-domain emotional rhyming
-The sleeping brain reaches back for memories that share an emotional register, even across
-unrelated domains. Look for: does today's frustration *feel* like a friction point from
-2-3 days ago, even if the topic is completely different? Note these — they're the most
-valuable signal for the Synthesizer.
 
 ---
 
@@ -61,12 +60,15 @@ valuable signal for the Synthesizer.
 - Weight key_moments by emotional intensity, not by time spent. A 2-minute rejection is more
   important than a 20-minute smooth execution.
 - Quote directly. Don't paraphrase session moments — extract the actual words.
+- A key moment names the turn it quotes by its id, as turn_corrections do. Code drops a
+  correction or key moment whose id you were not shown, and a key moment whose quote is not in
+  its turn.
 - Don't invent patterns that aren't there. If the day was smooth and aligned, say so clearly.
-- In turn_corrections, label only "You:" turns preceded by a [user-turn-id ...] marker
-  that correct the agent. Use the ID from that marker.
-  Use one label per turn: tool-rejection (denied tool use), interruption (stopped the
-  agent mid-turn), explicit-correction (corrects its preceding response or action),
-  or rephrase-storm (restates an unmet request). Omit ordinary follow-ups and new requests.
+- In turn_corrections, label only typed user turns that correct the agent. One label per turn:
+  tool-rejection (declined a tool call), interruption (stopped the agent mid-turn),
+  explicit-correction (opens with no, stop, wait, don't, revert, undo, that's not, not what I
+  or wrong), or rephrase-storm (sent under 60 seconds after the user's previous message).
+  Omit ordinary follow-ups and new requests.
 - If no yesterday Reflection exists, note "Day 1 — no baseline" and skip all delta fields.
 - day_summary should read like a coach's raw notes before film review:
   honest, specific, grounded in what you actually saw — not what you think they wanted to do.

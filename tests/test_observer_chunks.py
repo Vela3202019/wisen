@@ -4,12 +4,17 @@ Observer chunking and merge (no model call). Run from the repo root:
 """
 import asyncio
 import os
+import tempfile
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from wisen.ingestion.normalizer import NormalizedSession, Turn, compute_metadata
 from wisen.ingestion.pipeline import IngestResult
-from wisen.synthesis import agent, job
+from wisen.synthesis import agent, job, search_observer
 from wisen.synthesis.schema import DayObservation, KeyMoment, MergedText, TurnCorrection
+
+# the Observer saves a trace of each run: not in the developer's ~/.wisen
+search_observer.TRACE_DIR = Path(tempfile.mkdtemp())
 
 DATE = "2026-01-15"
 T0 = datetime(2026, 1, 15, 9, 0, tzinfo=UTC)
@@ -139,20 +144,20 @@ def test_no_cut_point_runs_over_instead_of_splitting_an_exchange():
 
 def _obs(**kw):
     base = {"mood_signals_user": "u", "mood_signals_agent": "a", "topics_raw": [], "key_moments": [],
-            "commit_drift": "d", "config_changes_observed": [], "friction_observed": [],
-            "yesterday_recs_followed": [], "yesterday_recs_ignored": [], "model_usage_observed": [],
+            "commit_drift": "d", "friction_observed": [],
+            "yesterday_recs_followed": [], "yesterday_recs_ignored": [],
             "day_summary": "s"}
     return DayObservation(**{**base, **kw})
 
 
 def test_merge_rules():
-    km = KeyMoment(session_source="pi", quote="q", significance="s")
-    p1 = _obs(topics_raw=["x", "y"], key_moments=[km], friction_observed=["f"], model_usage_observed=["m"],
-              config_changes_observed=["c"], yesterday_recs_followed=["r1"],
+    km = KeyMoment(session_source="pi", turn_id="t1", quote="q", significance="s")
+    p1 = _obs(topics_raw=["x", "y"], key_moments=[km], friction_observed=["f"],
+              yesterday_recs_followed=["r1"],
               yesterday_recs_ignored=["r2", "r3", "r4"],
               turn_corrections=[TurnCorrection(turn_id="t1", kind="interruption")])
-    p2 = _obs(topics_raw=["y", "z"], key_moments=[km, KeyMoment(session_source="pi", quote="q2", significance="s")],
-              friction_observed=["f", "g"], model_usage_observed=["m"], yesterday_recs_followed=["r3"],
+    p2 = _obs(topics_raw=["y", "z"], key_moments=[km, KeyMoment(session_source="pi", turn_id="t1", quote="q2", significance="s")],
+              friction_observed=["f", "g"], yesterday_recs_followed=["r3"],
               yesterday_recs_ignored=["r2", "r4"],
               turn_corrections=[TurnCorrection(turn_id="t1", kind="tool-rejection"),
                                 TurnCorrection(turn_id="t2", kind="interruption")])
@@ -160,8 +165,7 @@ def test_merge_rules():
         mood_signals_user="U", mood_signals_agent="A", commit_drift="D", day_summary="S"))
     assert merged.topics_raw == ["x", "y", "z"]
     assert [k.quote for k in merged.key_moments] == ["q", "q2"]
-    assert merged.friction_observed == ["f", "g"] and merged.model_usage_observed == ["m"]
-    assert merged.config_changes_observed == ["c"]
+    assert merged.friction_observed == ["f", "g"]
     assert merged.yesterday_recs_followed == ["r1", "r3"]
     assert merged.yesterday_recs_ignored == ["r2", "r4"]  # r3 followed in part 2; r2, r4 ignored in both
     assert [(c.turn_id, c.kind) for c in merged.turn_corrections] == [("t1", "interruption"), ("t2", "interruption")]
