@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from wisen import config
-from wisen.ingestion.pipeline import IngestResult, ingest_all, ingest_sessions
+from wisen.ingestion.pipeline import ingest_all, ingest_sessions
 from wisen.jobs import Job, JobContext, JobEngine, PermanentFailure, get_engine
 from wisen.llm import get_model
 from wisen.store import get_store
@@ -51,13 +51,13 @@ async def _enqueue_garden(engine: JobEngine, date: str) -> Job:
 
 
 async def _save_observation(date: str, observation: DayObservation, mode: str, model: str, chunks: int,
-                            result: IngestResult) -> None:
+                            day_facts: facts.DayFacts) -> None:
     observer_model, prompt_hash = agent.observer_identity(mode, model)
-    trace = search_observer.latest_trace(date) if mode == "search" else None
+    trace = search_observer.latest_trace(date)
     await get_store().upsert_observation(
         date, observation.model_dump(mode="json"), mode=mode, model=observer_model,
         prompt_hash=prompt_hash, chunks=chunks, trace=trace,
-        facts=facts.day_facts(result, date).model_dump(mode="json"))
+        facts=day_facts.model_dump(mode="json"))
 
 
 async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
@@ -85,19 +85,20 @@ async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
               f"{plan.split} sessions cut by turns.")
         chunks = len(plan.prompts)
         parts = [
-            await ctx.step(f"observe-{i}", lambda prompt=prompt: agent.observe_part(prompt, model),
+            await ctx.step(f"observe-{i}", lambda prompt=prompt, i=i: agent.observe_part(prompt, model, result, date, i),
                            replay_safe=True, output=DayObservation)
             for i, prompt in enumerate(plan.prompts, 1)
         ]
         observation = await ctx.step(
             "observe-merge", lambda: agent.merge_observations(parts, date, model),
             replay_safe=True, output=DayObservation)
+    day_facts = facts.day_facts(result, date)
     # Replay-safe: the save is an upsert by date. Local only, never uploaded.
     await ctx.step(
-        "save-observation", lambda: _save_observation(date, observation, observer_mode, model, chunks, result),
+        "save-observation", lambda: _save_observation(date, observation, observer_mode, model, chunks, day_facts),
         replay_safe=True)
     reflection = await ctx.step(
-        "synthesize", lambda: agent.reflect(observation, yesterday_doc, past_docs, date, model),
+        "synthesize", lambda: agent.reflect(observation, yesterday_doc, past_docs, date, model, day_facts),
         replay_safe=True, output=Reflection,
     )
     # Replay-safe: the save is an upsert by date.

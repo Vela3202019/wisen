@@ -8,6 +8,7 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
+from typing import TYPE_CHECKING
 
 from dotenv import load_dotenv
 from pydantic import BaseModel
@@ -28,6 +29,9 @@ from wisen.store import get_store
 from wisen.synthesis.claude_cli import is_cli_model, run_structured, synth_model
 from wisen.synthesis.prompt import MERGE_PROMPT, OBSERVER_PROMPT, SYNTHESIZER_PROMPT
 from wisen.synthesis.schema import DayObservation, MergedText, Reflection
+
+if TYPE_CHECKING:
+    from wisen.synthesis.facts import DayFacts
 
 load_dotenv()
 
@@ -382,8 +386,23 @@ async def observe(result: IngestResult, date: str, yesterday_doc: dict | None, m
         DayObservation,
         model,
     )
+    _check_evidence(observation, observer_context, result, date)
     print(f"  [Stage 1] Done. Topics: {observation.topics_raw}")
     return observation
+
+
+def _check_evidence(observation: DayObservation, shown_text: str, result: IngestResult, date: str,
+                    part: int | None = None) -> None:
+    """Drop the key moments the full-mode Observer cannot back (wisen/synthesis/evidence.py) and
+    save the count in a trace, which holds no session text."""
+    from wisen.synthesis import evidence, search_observer
+
+    dropped = evidence.keep_verified(
+        observation, evidence.turn_texts(result, date), evidence.shown_ids(shown_text))
+    record = {"date": date, "observer_mode": "full", "key_moments_dropped": dropped,
+              "key_moments_kept": len(observation.key_moments)}
+    path = search_observer.save_trace(date, record if part is None else {**record, "part": part})
+    print(f"  [Stage 1] dropped {dropped} key moments without a verified quote; trace {path}")
 
 
 def observer_identity(mode: str, model: str) -> tuple[str, str]:
@@ -396,9 +415,11 @@ def observer_identity(mode: str, model: str) -> tuple[str, str]:
     return (synth_model() if is_cli_model() else model), sha256(prompt.encode()).hexdigest()[:24]
 
 
-async def observe_part(prompt: str, model: str) -> DayObservation:
+async def observe_part(prompt: str, model: str, result: IngestResult, date: str, part: int) -> DayObservation:
     """Stage 1 on one chunk of a big day."""
-    return await _generate(OBSERVER_PROMPT, prompt, DayObservation, model)
+    observation = await _generate(OBSERVER_PROMPT, prompt, DayObservation, model)
+    _check_evidence(observation, prompt, result, date, part)
+    return observation
 
 
 def _unique(items: list) -> list:
@@ -425,9 +446,7 @@ def merge_lists(parts: list[DayObservation], texts: MergedText) -> DayObservatio
         **texts.model_dump(),
         topics_raw=_unique([x for p in parts for x in p.topics_raw]),
         key_moments=_unique([x for p in parts for x in p.key_moments]),
-        config_changes_observed=_unique([x for p in parts for x in p.config_changes_observed]),
         friction_observed=_unique([x for p in parts for x in p.friction_observed]),
-        model_usage_observed=_unique([x for p in parts for x in p.model_usage_observed]),
         yesterday_recs_followed=followed,
         yesterday_recs_ignored=[r for r in ignored_everywhere if r not in followed],
         turn_corrections=list(corrections.values()),
@@ -447,11 +466,18 @@ async def merge_observations(parts: list[DayObservation], date: str, model: str)
 
 
 async def reflect(
-    observation: DayObservation, yesterday_doc: dict | None, past_docs: list[dict], date: str, model: str
+    observation: DayObservation, yesterday_doc: dict | None, past_docs: list[dict], date: str, model: str,
+    day_facts: "DayFacts | None" = None,
 ) -> Reflection:
-    """Stage 2: Synthesizer."""
+    """Stage 2: Synthesizer. `day_facts` gives it the two inputs the Observer no longer writes."""
     print("  [Stage 2] Synthesizer producing Reflection...")
     synth_context = _build_synthesizer_context(observation, yesterday_doc, past_docs, date)
+    if day_facts is not None:
+        from wisen.synthesis import facts
+
+        synth_context += ("\n\n## Observed by code\n\nconfig_changes_observed:\n"
+                         f"{facts.format_config_diff(day_facts)}\n\n"
+                         "model_usage_observed: no connector records the model of a session, so none.")
     reflection = await _generate(SYNTHESIZER_PROMPT, synth_context, Reflection, model)
     reflection.date = date
     print(f"  [Stage 2] Done. Alignment: {reflection.alignment_score:.2f} ({reflection.alignment_label})")

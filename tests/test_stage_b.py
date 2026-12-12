@@ -81,9 +81,11 @@ from wisen.packets import (
 )
 from wisen.proposals import Proposals
 from wisen.redact import redact
-from wisen.synthesis import agent
+from wisen.synthesis import agent, search_observer
 from wisen.synthesis.schema import DayObservation, Reflection
 
+# the Observer saves a trace of each run: not in the developer's ~/.wisen
+search_observer.TRACE_DIR = Path(tempfile.mkdtemp())
 USER, PASSWORD = "vela", "correct horse battery"
 BASE = "http://localhost"
 TODAY = datetime.now(UTC).date()
@@ -202,9 +204,9 @@ async def generate(system_prompt, user_prompt, output_type, model):
         turns = [line.removeprefix("You: ") for line in user_prompt.splitlines() if line.startswith("You: ")]
         return DayObservation(
             mood_signals_user=" / ".join(turns), mood_signals_agent="careful", topics_raw=["api"],
-            key_moments=[{"session_source": "claude-code", "quote": t, "significance": "raw"} for t in turns],
-            commit_drift="none", config_changes_observed=[], friction_observed=["the test command again"],
-            yesterday_recs_followed=[], yesterday_recs_ignored=[], model_usage_observed=[],
+            key_moments=[{"session_source": "claude-code", "turn_id": "t1", "quote": t, "significance": "raw"} for t in turns],
+            commit_drift="none", friction_observed=["the test command again"],
+            yesterday_recs_followed=[], yesterday_recs_ignored=[], 
             day_summary="Asked: " + " / ".join(turns))
     # The server's Synthesizer echoes its whole prompt into the reflection.
     server_prompts.append(user_prompt)
@@ -296,8 +298,8 @@ def check_packets():
 
 def check_merge_and_apply():
     a = {**{k: "" for k in DayObservation.model_fields}, "topics_raw": ["api", "csv"], "key_moments": [],
-         "config_changes_observed": [], "friction_observed": [], "yesterday_recs_followed": [],
-         "yesterday_recs_ignored": [], "model_usage_observed": [], "day_summary": "A did the API."}
+         "friction_observed": [], "yesterday_recs_followed": [],
+         "yesterday_recs_ignored": [], "day_summary": "A did the API."}
     b = {**a, "topics_raw": ["csv", "docs"], "day_summary": "B did the parser."}
     merged = merge_observations([("laptop-a", a), ("laptop-b", b)])
     assert merged.topics_raw == ["api", "csv", "docs"], merged.topics_raw
@@ -593,8 +595,8 @@ async def check_stage_a_keeps_out():
     browser = await server.browser()
     creds = await server.device(browser, "laptop-d")
     obs = DayObservation(mood_signals_user="", mood_signals_agent="", topics_raw=[], key_moments=[],
-                         commit_drift="", config_changes_observed=[], friction_observed=[],
-                         yesterday_recs_followed=[], yesterday_recs_ignored=[], model_usage_observed=[],
+                         commit_drift="", friction_observed=[],
+                         yesterday_recs_followed=[], yesterday_recs_ignored=[], 
                          day_summary="")
     async with server.http() as http, CloudClient(creds, http) as client:
         try:

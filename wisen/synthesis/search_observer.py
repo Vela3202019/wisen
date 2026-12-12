@@ -6,11 +6,13 @@ memory, and the agent explores them through four tools, then returns the same
 DayObservation. It starts with the Observer instructions, the date and the
 number of sessions the day has. Nothing else.
 
-The four tools do four different jobs (no two overlap):
-  list_sessions   one index line per session, filtered by metadata only
-  search          keyword or regex over turn text
-  read_turns      turns by position
-  read_context    configs, yesterday's reflection, the day's commits
+The four tools do four different jobs (no two overlap), and each name says what
+it returns:
+  list_sessions       one index line per session, filtered by metadata only
+  search_turns        keyword or regex over turn text
+  read_session_turns  the turns of one session by position
+  read_day_context    configs, yesterday's reflection, the day's commits,
+                      day stats, config diffs
 
 They read the turns already in memory; no file is read again. wisen sets no
 token or tool-call budget. On the subscription the loop runs in the Claude
@@ -21,7 +23,9 @@ agent has the same four tools and no compaction.
 
 The tool layer records which turn ids it returned. After the run, a
 turn_correction naming any other id is dropped: the model can lose ids when its
-context is compacted, and the record must not hold an id it never saw.
+context is compacted, and the record must not hold an id it never saw. A key
+moment is dropped for the same reason, and when its quote is not in its turn
+(wisen/synthesis/evidence.py).
 
 Each run saves a trace (every tool call, turns read, sessions opened, coverage,
 tokens, wall time) under ~/.wisen/observer-traces/. It holds no session text.
@@ -42,7 +46,7 @@ from wisen.ingestion.pipeline import IngestResult
 from wisen.jobs import PermanentFailure
 from wisen.llm import is_subscription, subscription_refused
 from wisen.synthesis import agent as full_agent
-from wisen.synthesis import facts
+from wisen.synthesis import evidence, facts
 from wisen.synthesis.claude_cli import is_cli_model, synth_model
 from wisen.synthesis.prompt import OBSERVER_PROMPT
 from wisen.synthesis.schema import DayObservation
@@ -62,34 +66,10 @@ TOOLS_PROMPT = """
 
 ## Your tools
 
-The day's sessions are not in this conversation. Four tools read them. Each does one job.
-
-- list_sessions(agent?, project?, start?, end?): one index line per session: id, agent, project,
-  start–end time, typed turns, tool calls, and counts of rejections (rej), interruptions (int),
-  correction words (corr) and fast follow-ups (fast), then the agent's turns (agent), the mean
-  typed-prompt length in characters from the first third of the session to the last (len), agent
-  hedges (hedge: "I think", "it depends", ...) and the tools and skills used with counts (used),
-  then the first typed message. The counts are made by code and exact. It filters by metadata
-  only and never searches text. `start` and `end` are HH:MM.
-- search(query, scope?, session?): keyword or regex match over turn text. `scope` is typed,
-  agent, tool or all (default typed+agent); `tool` covers tool calls (`[tool calls] Bash, Skill:name`)
-  and tool output. Returns up to 20 hits in time order, each with
-  the turn id, session, position, time, speaker and the text around the match. It never reads
-  by position.
-- read_turns(session, from, to, full?): the turns of one session by position, both ends
-  included, from = to for one turn. Positions start at 0. The default view cuts long turns
-  as the notes below say; full=true gives the whole text. It never searches.
-- read_context(kind): `configs` (agent config files), `yesterday` (yesterday's Reflection),
-  `commits` (the day's git commits), `stats` (the day's totals, tools and skills, and commits against
-  sessions per repo) or `config_diff` (config files committed to git that day, with their diffs).
-  It never returns session data.
-
-A turn id appears as `[user-turn-id …]` in read_turns and as `id …` in search hits. In
-turn_corrections, use only ids you saw in a tool reply. In read_turns, a typed turn is
-cut to its first and last 2,000 characters, an agent turn to 1,000 and tool output to
-200, and the cut is marked.
-
-When you have read what you need, reply with the DayObservation as one JSON object.
+The day's sessions are not in this conversation. Four tools read them, each for one job. Their
+descriptions say what each returns. A turn id is in the reply of search_turns and
+read_session_turns. When you have read what you need, reply with the DayObservation as one JSON
+object.
 """
 
 
@@ -122,8 +102,8 @@ class SearchTools:
         self.ids = facts.day_sessions(result, date)
         self.sessions = list(self.ids.values())
         self.commits = [s for s in result.sessions if s.source == "git" and s.date == date]
-        self.seen: set[str] = set()       # turn ids returned by search or read_turns
-        self.opened: set[str] = set()     # sessions read with read_turns
+        self.seen: set[str] = set()       # turn ids returned by search_turns or read_session_turns
+        self.opened: set[str] = set()     # sessions read with read_session_turns
         self.hit_sessions: set[str] = set()
         self.trace = Trace()
         self._facts: dict[str, facts.SessionFacts] = {}
@@ -165,9 +145,9 @@ class SearchTools:
             lines.append(facts.session_line(self._session_facts(key), s))
         return "\n".join(lines) or "no session matches"
 
-    # ── search ──
+    # ── search_turns ──
 
-    def search(self, query: str, scope: str = DEFAULT_SCOPE, session: str | None = None) -> str:
+    def search_turns(self, query: str, scope: str = DEFAULT_SCOPE, session: str | None = None) -> str:
         if scope not in (*_SCOPES, DEFAULT_SCOPE):
             raise ToolError(f"scope must be one of typed, agent, tool, all (default {DEFAULT_SCOPE}), not {scope!r}")
         kinds = {"typed", "agent", "tool"} if scope == "all" else set(scope.split("+"))
@@ -203,9 +183,9 @@ class SearchTools:
         lo, hi = max(0, m.start() - pad), min(len(text), m.end() + pad)
         return ("…" if lo else "") + _flat(text[lo:hi]) + ("…" if hi < len(text) else "")
 
-    # ── read_turns ──
+    # ── read_session_turns ──
 
-    def read_turns(self, session: str, from_: int, to: int, full: bool = False) -> str:
+    def read_session_turns(self, session: str, from_: int, to: int, full: bool = False) -> str:
         key, s = self._session(session)
         try:
             lo, hi = int(from_), int(to)
@@ -230,9 +210,9 @@ class SearchTools:
             lines.extend(f"{prefix}: {text}" for _, text in parts)
         return "\n".join(lines) or "no text in these turns"
 
-    # ── read_context ──
+    # ── read_day_context ──
 
-    def read_context(self, kind: str) -> str:
+    def read_day_context(self, kind: str) -> str:
         if kind == "configs":
             text = "\n\n".join(full_agent._format_config(c) for c in self.configs[:20])
             return text or "no agent config files found"
@@ -261,12 +241,12 @@ class SearchTools:
     def _dispatch(self, name: str, a: dict) -> str:
         if name == "list_sessions":
             return self.list_sessions(a.get("agent"), a.get("project"), a.get("start"), a.get("end"))
-        if name == "search":
-            return self.search(a.get("query", ""), a.get("scope") or DEFAULT_SCOPE, a.get("session"))
-        if name == "read_turns":
-            return self.read_turns(a.get("session"), a.get("from"), a.get("to"), bool(a.get("full", False)))
-        if name == "read_context":
-            return self.read_context(a.get("kind"))
+        if name == "search_turns":
+            return self.search_turns(a.get("query", ""), a.get("scope") or DEFAULT_SCOPE, a.get("session"))
+        if name == "read_session_turns":
+            return self.read_session_turns(a.get("session"), a.get("from"), a.get("to"), bool(a.get("full", False)))
+        if name == "read_day_context":
+            return self.read_day_context(a.get("kind"))
         raise ToolError(f"unknown tool {name}")
 
     def keep_seen(self, observation: DayObservation) -> int:
@@ -275,6 +255,10 @@ class SearchTools:
         dropped = len(observation.turn_corrections) - len(kept)
         observation.turn_corrections = kept
         return dropped
+
+    def keep_verified(self, observation: DayObservation) -> int:
+        """Drop the key moments whose turn no tool returned or whose quote is not in it; how many dropped."""
+        return evidence.keep_verified(observation, evidence.turn_texts(self.result, self.date), self.seen)
 
     def summary(self) -> dict:
         return {
@@ -292,26 +276,44 @@ class SearchTools:
 # ── The four tools' schemas, shared by both runners ──
 
 TOOL_SPECS = {
-    "list_sessions": ("Index lines for the day's sessions, filtered by metadata only. Never searches text.", {
+    "list_sessions": (
+        ("One index line per session of the day: id, agent, project, start–end time, typed turns, "
+        "tool calls, counts of rejections (rej), interruptions (int), correction words (corr) and "
+        "fast follow-ups (fast), the agent's turns (agent), the mean typed-prompt length in "
+        "characters from the first third of the session to the last (len), agent hedges (hedge), "
+        "the tools and skills used with counts (used), then the first typed message. The counts are "
+        "made by code and exact. Filters by metadata only; never searches text."), {
         "type": "object", "properties": {
             "agent": {"type": "string", "description": "claude-code, codex, cursor, ..."},
             "project": {"type": "string", "description": "part of the project name"},
             "start": {"type": "string", "description": "HH:MM: sessions that end at or after it"},
             "end": {"type": "string", "description": "HH:MM: sessions that start at or before it"}}}),
-    "search": ("Keyword or regex match over turn text. Up to 20 hits in time order. Never reads by position.", {
+    "search_turns": (
+        ("Keyword or regex match over the text of the day's turns. Up to 20 hits in time order, each "
+        "`id <turn id> <session> #<position> <time> <speaker>: <text around the match>`. The scope "
+        "`tool` covers tool calls (`[tool calls] Bash, Skill:name`) and tool output. Never reads by "
+        "position."), {
         "type": "object", "properties": {
             "query": {"type": "string"},
             "scope": {"type": "string", "enum": [*_SCOPES, DEFAULT_SCOPE], "description": f"default {DEFAULT_SCOPE}"},
             "session": {"type": "string", "description": "limit to one session id, e.g. s3"}},
         "required": ["query"]}),
-    "read_turns": ("Turns of one session by position, both ends included (from = to is one turn). Never searches.", {
+    "read_session_turns": (
+        ("The turns of one session by position, both ends included (from = to is one turn), each "
+        "with its time and, for a typed turn, `[user-turn-id <id>]`. Positions start at 0. Long "
+        "turns are cut and the cut is marked: a typed turn to its first and last 2,000 characters, "
+        "an agent turn to 1,000, tool output to 200; full=true gives the whole text. Never searches."), {
         "type": "object", "properties": {
             "session": {"type": "string"},
             "from": {"type": "integer", "description": "first position, from 0"},
             "to": {"type": "integer", "description": "last position"},
             "full": {"type": "boolean", "description": "uncut text; default false"}},
         "required": ["session", "from", "to"]}),
-    "read_context": ("Agent configs, yesterday's Reflection, the day's git commits, day stats or config diffs. Never session data.", {
+    "read_day_context": (
+        ("One kind of day context. `configs`: the agent config files. `yesterday`: yesterday's "
+        "Reflection. `commits`: the day's git commits. `stats`: the day's totals, tools and skills, "
+        "and commits against sessions per repo. `config_diff`: the config files committed to git "
+        "that day, with their diffs. Never session data."), {
         "type": "object", "properties": {"kind": {"type": "string", "enum": list(_CONTEXT_KINDS)}},
         "required": ["kind"]}),
 }
@@ -422,9 +424,10 @@ async def _run_api(tools: SearchTools, model: str) -> tuple[DayObservation, dict
 
 # ── Entry ──
 
-def _save_trace(date: str, record: dict) -> Path:
+def save_trace(date: str, record: dict) -> Path:
     TRACE_DIR.mkdir(parents=True, exist_ok=True)
-    path = TRACE_DIR / f"{date}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.json"
+    part = f"-p{record['part']}" if "part" in record else ""   # one file per chunk of a big day
+    path = TRACE_DIR / f"{date}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}{part}.json"
     path.write_text(json.dumps(record, indent=2, default=str))
     return path
 
@@ -451,12 +454,15 @@ async def observe(result: IngestResult, date: str, yesterday_doc: dict | None, m
     else:
         observation, run = await _run_api(tools, model)
     dropped = tools.keep_seen(observation)
+    moments_dropped = tools.keep_verified(observation)
     summary = tools.summary()
-    path = _save_trace(date, {"date": date, "observer_mode": "search", **run, **summary,
+    path = save_trace(date, {"date": date, "observer_mode": "search", **run, **summary,
                               "turn_corrections_dropped": dropped,
-                              "turn_corrections_kept": len(observation.turn_corrections)})
+                              "turn_corrections_kept": len(observation.turn_corrections),
+                              "key_moments_dropped": moments_dropped,
+                              "key_moments_kept": len(observation.key_moments)})
     print(f"  [Stage 1] Done. Topics: {observation.topics_raw}")
     print(f"  [Stage 1] {summary['tool_calls']} tool calls, opened {len(summary['sessions_opened'])} of "
-          f"{summary['sessions_in_day']} sessions, dropped {dropped} turn_corrections with unseen ids; "
-          f"trace {path}")
+          f"{summary['sessions_in_day']} sessions, dropped {dropped} turn_corrections with unseen ids and "
+          f"{moments_dropped} key moments without a verified quote; trace {path}")
     return observation

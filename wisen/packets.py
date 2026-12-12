@@ -121,11 +121,9 @@ class CloudObservation(BaseModel):
     topics_raw: list[Label] = Field(max_length=100)
     key_moments: list[CloudKeyMoment] = Field(max_length=50)
     commit_drift: Long
-    config_changes_observed: list[Text] = Field(max_length=50)
     friction_observed: list[Text] = Field(max_length=50)
     yesterday_recs_followed: list[Text] = Field(max_length=50)
     yesterday_recs_ignored: list[Text] = Field(max_length=50)
-    model_usage_observed: list[Label] = Field(max_length=50)
     day_summary: Long
 
 

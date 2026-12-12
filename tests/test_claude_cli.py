@@ -59,14 +59,12 @@ def _valid_observation() -> dict:
         "mood_signals_agent": "hedging early, confident later",
         "topics_raw": ["synthesis", "cli adapter"],
         "key_moments": [
-            {"session_source": "claude-code", "quote": "go", "significance": "approval"}
+            {"session_source": "claude-code", "turn_id": "t1", "quote": "go", "significance": "approval"}
         ],
         "commit_drift": "discussed adapter, shipped adapter",
-        "config_changes_observed": [],
         "friction_observed": [],
         "yesterday_recs_followed": [],
         "yesterday_recs_ignored": [],
-        "model_usage_observed": ["claude-code: claude-sonnet-4-6"],
         "day_summary": "built the subscription synthesis path",
     }
 
@@ -405,7 +403,7 @@ def test_many_accounts_refuse_the_subscription():
     synthesis even when the config asks for it; a single account runs it."""
     from wisen import llm
     from wisen.ingestion.pipeline import IngestResult
-    from wisen.synthesis import agent
+    from wisen.synthesis import agent, search_observer
 
     with _no_config(), _env(WISEN_MODEL="claude-sdk:sonnet", WISEN_SYNTH_MODEL="claude-cli:sonnet"):
         llm.set_server_accounts(lambda: 2)
@@ -420,14 +418,15 @@ def test_many_accounts_refuse_the_subscription():
                 assert str(e) == line, e
         finally:
             llm.set_server_accounts(lambda: 1)
-        real_probe, real_run = claude_cli.cli_problem, agent.run_structured
+        real_probe, real_run, real_dir = claude_cli.cli_problem, agent.run_structured, search_observer.TRACE_DIR
         claude_cli.cli_problem = lambda: None
         agent.run_structured = lambda *args: DayObservation.model_validate(_valid_observation())
+        search_observer.TRACE_DIR = Path(tempfile.mkdtemp())
         try:
             assert llm.agent_model_name() == "claude-sdk:sonnet" and llm.model_problem() is None
             assert asyncio.run(agent.observe(IngestResult(), "2026-07-01", None, llm.get_model())).topics_raw
         finally:
-            claude_cli.cli_problem, agent.run_structured = real_probe, real_run
+            claude_cli.cli_problem, agent.run_structured, search_observer.TRACE_DIR = real_probe, real_run, real_dir
             llm.set_server_accounts(None)
     print("✓ accounts: two accounts refuse the subscription for chat, the Gardener and synthesis; one runs it")
 

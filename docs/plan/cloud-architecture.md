@@ -326,7 +326,7 @@ packet carries this envelope:
 | `MetricsPacket` | A (step 5) | One day's verification-loop numbers ([§5.4](#54-verification-loop-climbing-the-hill)): user turns, corrections by detector, tokens, problems solved, human turns per PR | Sessions, prompts, file names |
 | `JobStatusPacket` | A | Job id, state, timings, error class | Stack traces with local paths or content |
 | `AnswerPacket` | A | A chat answer written by a model, with short quotes and dates | Raw search hits |
-| `ObservationPacket` | B | The Observer's notes on one day from one laptop (`DayObservation`): mood and drift summaries, topics, friction seen, recommendations followed or not, model usage, key moments with capped quotes | Full turns, tool output, code |
+| `ObservationPacket` | B | The Observer's notes on one day from one laptop (`DayObservation`): mood and drift summaries, topics, friction seen, recommendations followed or not, key moments with a turn id and a capped quote | Full turns, tool output, code |
 | `ConfigSnapshotPacket` | B | One file the Gardener may edit: its `project alias + relative path`, the git blob id of its real text, and that text, secret-redacted; a gone file is sent once with neither. A file over 20,000 characters is left out, never cut | Any other file |
 
 The egress gate on the laptop runs in this order:

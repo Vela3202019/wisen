@@ -80,7 +80,8 @@ class ModelUsage(BaseModel):
 
 class KeyMoment(BaseModel):
     session_source: str
-    quote: str
+    turn_id: str = Field(description="The turn the quote is from.")
+    quote: str = Field(description="The turn's own words, as written. Use … to skip text.")
     significance: str
 
 
@@ -102,11 +103,9 @@ class DayObservation(BaseModel):
     commit_drift: str            # what was discussed vs what was actually shipped
 
     # Delta analysis vs yesterday's Reflection
-    config_changes_observed: list[str]   # configs that look different from yesterday
     friction_observed: list[str]         # friction patterns seen today
     yesterday_recs_followed: list[str]   # recommendations that appear to have been acted on
     yesterday_recs_ignored: list[str]    # recommendations not followed
-    model_usage_observed: list[str]      # e.g. ["claude-code: claude-sonnet-4-6", "cursor: gpt-4o"]
 
     # Free-form day read (feeds Synthesizer as narrative context)
     day_summary: str
@@ -238,6 +237,7 @@ class CloudModelUsage(ModelUsage):
 
 class CloudKeyMoment(KeyMoment):
     session_source: Label
+    turn_id: Label
     quote: Quote
     significance: Text
 

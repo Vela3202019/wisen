@@ -77,8 +77,7 @@ def _run_job(result, store, mode="full", synth_fails=False, trace_dir=None):
                (job, "_enqueue_garden", garden), (agent, "load_history", history), (agent, "_generate", fake_generate),
                (agent, "reflect", reflect), (agent, "save_reflection", save),
                (search_observer, "observe", fake_search_observe)]
-    if trace_dir is not None:
-        patches.append((search_observer, "TRACE_DIR", trace_dir))
+    patches.append((search_observer, "TRACE_DIR", trace_dir or Path(tempfile.mkdtemp())))
     saved = [(o, n, getattr(o, n)) for o, n, _ in patches]
     for o, n, v in patches:
         setattr(o, n, v)
@@ -106,7 +105,8 @@ def test_single_run_saves_the_observation_before_the_synthesizer():
         assert steps.index("save-observation") < steps.index("synthesize"), steps
         row = asyncio.run(store.get_observation(DATE))
         assert row["observation"]["day_summary"] == "one part"
-        assert (row["mode"], row["model"], row["chunks"], row["trace"]) == ("full", "claude-cli:sonnet", 1, None)
+        assert (row["mode"], row["model"], row["chunks"]) == ("full", "claude-cli:sonnet", 1)
+        assert row["trace"] == {"date": DATE, "observer_mode": "full", "key_moments_dropped": 0, "key_moments_kept": 0}
         assert row["prompt_hash"] == agent.observer_identity("full", "m")[1]
         _run_job(IngestResult(sessions=[_session("a", 9)]), store)  # a re-run replaces the row
         assert len(asyncio.run(store.list_observations())) == 1

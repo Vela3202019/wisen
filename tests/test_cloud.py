@@ -84,7 +84,7 @@ from wisen.packets import (
 )
 from wisen.proposals import Proposals
 from wisen.store import SqliteStore, get_store
-from wisen.synthesis import agent
+from wisen.synthesis import agent, search_observer
 from wisen.synthesis import job as synthesis_job
 from wisen.synthesis.schema import DayObservation, Reflection
 from wisen.usage import ClaudeThrottled
@@ -93,6 +93,8 @@ from wisen.usage import ClaudeThrottled
 # ~/.codex; these tests read none of it, so by default no reading is available.
 worker.claude_usage = lambda: None
 worker.codex_usage = lambda: None
+# the Observer saves a trace of each run: not in the developer's ~/.wisen
+search_observer.TRACE_DIR = Path(tempfile.mkdtemp())
 
 T0 = datetime(2026, 10, 20, 9, 0, tzinfo=UTC)
 USER, PASSWORD = "vela", "correct horse battery"
@@ -933,9 +935,9 @@ def _fake_model(prompts: list[str]) -> None:
         if output_type is DayObservation:
             return DayObservation(
                 mood_signals_user=user_prompt, mood_signals_agent="careful", topics_raw=RAW,
-                key_moments=[{"session_source": "claude-code", "quote": q, "significance": "raw"} for q in RAW],
-                commit_drift="none", config_changes_observed=[], friction_observed=RAW,
-                yesterday_recs_followed=[], yesterday_recs_ignored=[], model_usage_observed=[],
+                key_moments=[{"session_source": "claude-code", "turn_id": "t1", "quote": q, "significance": "raw"} for q in RAW],
+                commit_drift="none", friction_observed=RAW,
+                yesterday_recs_followed=[], yesterday_recs_ignored=[], 
                 day_summary=user_prompt,
             )
         return Reflection(

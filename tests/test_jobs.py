@@ -30,9 +30,12 @@ from wisen.ingestion.pipeline import IngestResult
 from wisen.jobs import LEASE, RETRY_BASE, JobEngine, LeaseLost
 from wisen.proposals import IllegalTransition, Proposals, expire_proposal_job
 from wisen.store import SqliteStore
-from wisen.synthesis import agent
+from wisen.synthesis import agent, search_observer
 from wisen.synthesis import job as synthesis_job
 from wisen.synthesis.schema import DayObservation, Reflection
+
+# the Observer saves a trace of each run: not in the developer's ~/.wisen
+search_observer.TRACE_DIR = Path(tempfile.mkdtemp())
 
 T0 = datetime(2026, 10, 20, 9, 0, tzinfo=UTC)
 DATE = "2026-10-19"
@@ -63,8 +66,8 @@ def _rows(store: SqliteStore, sql: str, *params) -> list[sqlite3.Row]:
 
 OBSERVATION = DayObservation(
     mood_signals_user="short prompts", mood_signals_agent="careful", topics_raw=["hooks"],
-    key_moments=[], commit_drift="none", config_changes_observed=[], friction_observed=[],
-    yesterday_recs_followed=[], yesterday_recs_ignored=[], model_usage_observed=[], day_summary="a day",
+    key_moments=[], commit_drift="none", friction_observed=[],
+    yesterday_recs_followed=[], yesterday_recs_ignored=[], day_summary="a day",
 )
 MOOD = {"label": "iterating", "summary": "small loops", "evidence": "a quote"}
 QUESTION = {"question": "why?", "evidence": "a quote"}
