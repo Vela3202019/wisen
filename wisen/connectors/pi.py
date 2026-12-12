@@ -67,7 +67,6 @@ from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
     compute_metadata,
-    truncate_content,
 )
 
 _DEFAULT_PI_EXPORT_DIR = config.root() / ".wisen" / "exports" / "pi"
@@ -103,7 +102,7 @@ def _from_official_export(data: list) -> list[NormalizedSession]:
             role = _ROLE_MAP.get(m.get("role", ""), None)
             if role is None:
                 continue
-            text = truncate_content(str(m.get("content", "")).strip())
+            text = str(m.get("content", "")).strip()
             if not text:
                 continue
             ts = _parse_ts(m.get("created_at") or m.get("timestamp"))
@@ -137,7 +136,7 @@ def _from_simple_json(data: dict, filename: str) -> NormalizedSession | None:
         role = _ROLE_MAP.get(t.get("role", ""), None)
         if role is None:
             continue
-        text = truncate_content(str(t.get("content", "")).strip())
+        text = str(t.get("content", "")).strip()
         if not text:
             continue
         ts = _parse_ts(t.get("timestamp") or t.get("created_at"))
@@ -190,7 +189,6 @@ def _from_plain_text(text: str, filename: str) -> NormalizedSession | None:
             role = "user" if i % 2 == 0 else "assistant"
             content = line
 
-        content = truncate_content(content)
         if not content:
             continue
         turns.append(Turn(
@@ -328,8 +326,6 @@ async def _ingest_sessions(date: str | None) -> AsyncIterator[NormalizedSession]
         for jsonl_file in project_dir.glob("*.jsonl"):
             session = _parse_session_file(jsonl_file, project_dir)
             if session and (not date or session.date == date):
-                for turn in session.turns:
-                    turn.content = truncate_content(turn.content)
                 yield session
 
 

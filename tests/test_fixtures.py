@@ -65,7 +65,7 @@ async def main():
     ], hits
     assert not await search_chat_history("Abandoned approach", sources=["pi"])
     tool_result = next(c for c in contents if c.startswith("[tool_result]"))
-    assert "[truncated" in tool_result and "importLimitSentinel" not in tool_result, tool_result[-80:]
+    assert "[truncated" not in tool_result and "importLimitSentinel" in tool_result, tool_result[-80:]
     hits = await search_chat_history("importLimitSentinel", sources=["pi"])
     assert [h["role"] for h in hits] == ["user"], hits
 

@@ -31,7 +31,6 @@ from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
     compute_metadata,
-    truncate_content,
 )
 
 _GEMINI_DIR = config.root() / ".gemini"
@@ -80,7 +79,7 @@ def _turns_from_history(history: list[dict], base_ts: datetime) -> list[Turn]:
 
         turns.append(Turn(
             role=role,
-            content=truncate_content(text),
+            content=text,
             timestamp=ts,
         ))
     return turns

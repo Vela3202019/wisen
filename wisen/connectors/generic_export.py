@@ -18,7 +18,6 @@ from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
     compute_metadata,
-    truncate_content,
 )
 
 _DEFAULT_EXPORT_FOLDER = config.root() / ".wisen" / "exports"
@@ -43,7 +42,7 @@ def _parse_json_export(path: Path) -> NormalizedSession | None:
         role = t.get("role", "user")
         if role not in ("user", "assistant"):
             continue
-        content = truncate_content(str(t.get("content", "")).strip())
+        content = str(t.get("content", "")).strip()
         if not content:
             continue
         ts_raw = t.get("timestamp", t.get("created_at", None))
@@ -77,7 +76,7 @@ def _parse_text_export(path: Path) -> NormalizedSession | None:
     if not content:
         return None
     mtime = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
-    turns = [Turn(role="user", content=truncate_content(content), timestamp=mtime)]
+    turns = [Turn(role="user", content=content, timestamp=mtime)]
     return NormalizedSession(
         session_id=f"export:{path.stem}",
         source="export",

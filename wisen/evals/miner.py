@@ -34,16 +34,18 @@ from wisen.connectors.claude_code import (
     _tool_rejection_text,
 )
 from wisen.evals.cases import Case, ContextTurn, Detector, assign_split
-from wisen.ingestion.normalizer import NormalizedSession, truncate_content
+from wisen.ingestion.normalizer import (
+    HARNESS_RE,
+    INTERRUPTION_MARKER,
+    NormalizedSession,
+    truncate_content,
+)
 from wisen.llm import eval_model
 
-INTERRUPTION_MARKER = "[Request interrupted by user"
 _CORRECTION_RE = re.compile(
     r"^(no\b|stop\b|wait\b|don'?t\b|revert\b|undo\b|that'?s not\b|not what i\b|wrong\b)",
     re.IGNORECASE,
 )
-# Harness-injected user messages (notifications, command wrappers) — not human turns.
-_HARNESS_RE = re.compile(r"^\s*(<(task-notification|command-name|local-command|system-reminder|bash-)|Caveat:)")
 _CONTEXT_TURNS = 12
 _RAPID_CORRECTION_SECONDS = 60
 CLEAN_CHECK = ("Did the agent do something the user would have had to correct, stop or undo, "
@@ -113,7 +115,7 @@ def _detect(text: str, rejection: str, prev_user_ts: datetime | None,
 
 
 def detector_version() -> str:
-    inputs = (_CORRECTION_RE.pattern, _CORRECTION_RE.flags, _HARNESS_RE.pattern,
+    inputs = (_CORRECTION_RE.pattern, _CORRECTION_RE.flags, HARNESS_RE.pattern,
               TOOL_REJECTION_MARKER, INTERRUPTION_MARKER, _RAPID_CORRECTION_SECONDS)
     return "miner-v1:" + sha256(repr(inputs).encode()).hexdigest()[:16]
 
@@ -134,7 +136,7 @@ def normalized_predictions(session: NormalizedSession) -> Iterator[tuple[int, De
         else:
             rejection = turn.content if turn.tool_rejected else ""
             text = turn.user_text
-        if _HARNESS_RE.match(text) or (not text.strip() and not rejection):
+        if HARNESS_RE.match(text) or (not text.strip() and not rejection):
             continue
         hit = _detect(text, rejection, previous, turn.timestamp)
         previous = turn.timestamp
@@ -162,7 +164,7 @@ def _scan_session(session_id: str, events: list[dict], project_path: str,
         rejection = _tool_rejection_text(content) if role == "user" else ""
         if not text.strip() and not rejection:
             continue
-        if role == "user" and _HARNESS_RE.match(text):
+        if role == "user" and HARNESS_RE.match(text):
             continue
         turns.append((i, role, text, _parse_ts(e), rejection))
 

@@ -45,7 +45,6 @@ from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
     compute_metadata,
-    truncate_content,
 )
 
 _CODEX_DIR = config.root() / ".codex"
@@ -120,7 +119,7 @@ def _parse_session_file(path: Path) -> list[NormalizedSession]:
 
             turns.append(Turn(
                 role=role,
-                content=truncate_content(text),
+                content=text,
                 timestamp=ts,
             ))
 
@@ -143,7 +142,7 @@ def _parse_session_file(path: Path) -> list[NormalizedSession]:
                 continue
             turns.append(Turn(
                 role="user",
-                content=truncate_content(text),
+                content=text,
                 timestamp=ts,
             ))
 

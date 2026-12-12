@@ -8,9 +8,15 @@ holds reflections (plus chat and voice session records).
 
 **2. Model inference: excerpts go to the model provider you configure.**
 
-- **Synthesis** (`wisen/synthesis/agent.py`): the Observer receives every turn
-  of the day's sessions, each turn cut to 400 characters. A turn can include
-  tool output (for example Claude Code's `[tool_result]` blocks). It also
+- **Synthesis** (`wisen/synthesis/agent.py`): the Observer receives the day's
+  sessions turn by turn, each cut by its kind. What you typed keeps up to
+  4,000 characters, agent text up to 1,000, and tool output (for example
+  Claude Code's `[tool_result]` blocks) up to 200. A longer turn keeps its
+  start and its end, with a note of how much was cut. Tool rejections,
+  interruptions and permission-mode switches are kept in full. Messages the
+  harness injected (system reminders, task notifications, command wrappers)
+  are left out. The connectors do not cut anything; the cut happens only when
+  this prompt is built. Commit messages are cut to 400 characters. It also
   receives up to 20 agent config files (CLAUDE.md, AGENTS.md, MCP configs, …),
   each cut to 1,000 characters, plus the day's git commit messages and
   changed-file lists (via the GitHub API). The Synthesizer then receives the
