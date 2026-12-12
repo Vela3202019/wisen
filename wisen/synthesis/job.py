@@ -1,6 +1,6 @@
 """
 Synthesis as a durable job: one day's ingest + Observer + Synthesizer + save,
-checkpointed after each stage by the job engine (wisen/jobs.py). If the
+checkpointed after each stage by the job engine (a day too big for one Observer call has one step per chunk, then a merge step) (wisen/jobs.py). If the
 process dies after the Observer, the rerun starts at the Synthesizer. A saved
 day queues that day's Gardener run (wisen/gardener/loop.py).
 
@@ -52,12 +52,25 @@ async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
     yesterday_doc, past_docs = await agent.load_history(date)
     model = get_model()
 
-    async def observe_day() -> DayObservation:
-        # Ingest inside the step: only the Observer's output is journaled,
-        # never the raw sessions it read.
-        return await agent.observe(await ingest_all(date), date, yesterday_doc, model)
-
-    observation = await ctx.step("observe", observe_day, replay_safe=True, output=DayObservation)
+    # Ingested once per run, however many chunks there are. Only the
+    # Observer's outputs are journaled, never the raw sessions it read.
+    result = await ingest_all(date)
+    plan = agent.plan_observer(result, date, yesterday_doc)
+    if len(plan.prompts) == 1:  # a day that fits: one call, as always
+        observation = await ctx.step(
+            "observe", lambda: agent.observe(result, date, yesterday_doc, model),
+            replay_safe=True, output=DayObservation)
+    else:
+        print(f"  [Stage 1] Day too big for one call: {len(plan.prompts)} parts, "
+              f"{plan.split} sessions cut by turns.")
+        parts = [
+            await ctx.step(f"observe-{i}", lambda prompt=prompt: agent.observe_part(prompt, model),
+                           replay_safe=True, output=DayObservation)
+            for i, prompt in enumerate(plan.prompts, 1)
+        ]
+        observation = await ctx.step(
+            "observe-merge", lambda: agent.merge_observations(parts, date, model),
+            replay_safe=True, output=DayObservation)
     reflection = await ctx.step(
         "synthesize", lambda: agent.reflect(observation, yesterday_doc, past_docs, date, model),
         replay_safe=True, output=Reflection,

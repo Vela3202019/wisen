@@ -4,6 +4,8 @@ Two-stage synthesis pipeline:
   Stage 2 — Synthesizer: reads DayObservation + past 7 days → Reflection (saved to the local store)
 """
 import asyncio
+import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 
@@ -23,8 +25,8 @@ from wisen.jobs import PermanentFailure
 from wisen.llm import get_model, is_subscription, subscription_refused
 from wisen.store import get_store
 from wisen.synthesis.claude_cli import is_cli_model, run_structured, synth_model
-from wisen.synthesis.prompt import OBSERVER_PROMPT, SYNTHESIZER_PROMPT
-from wisen.synthesis.schema import DayObservation, Reflection
+from wisen.synthesis.prompt import MERGE_PROMPT, OBSERVER_PROMPT, SYNTHESIZER_PROMPT
+from wisen.synthesis.schema import DayObservation, MergedText, Reflection
 
 load_dotenv()
 
@@ -76,21 +78,50 @@ def _turn_parts(t: Turn) -> list[tuple[str, str]]:
     return parts
 
 
-def _format_session(s: NormalizedSession) -> str:
+def _turn_lines(s: NormalizedSession, i: int) -> list[str]:
+    t = s.turns[i]
+    prefix = "You" if t.role == "user" else "Agent"
+    if s.source == "git":  # commit messages: left as they were
+        return [f"{prefix}: {t.content[:400]}"]
+    parts = _turn_parts(t)
+    lines = []
+    if any(kind in ("typed", "kept") for kind, _ in parts):  # tool output alone gets no tag
+        lines.append(f"[user-turn-id {turn_id(s, i)}]")
+    lines.extend(f"{prefix}: {text}" for _, text in parts)
+    return lines
+
+
+def _is_cut_point(s: NormalizedSession, i: int) -> bool:
+    """A typed user turn: the only place a session may be cut, so a user turn
+    never ends up apart from the agent's reply to it."""
+    t = s.turns[i]
+    return s.source != "git" and t.role == "user" and any(k == "typed" for k, _ in _turn_parts(t))
+
+
+def _format_session(
+    s: NormalizedSession, lo: int = 0, hi: int | None = None, overlap_from: int | None = None
+) -> str:
+    """The session as the Observer sees it. With `lo`/`hi` only turns lo..hi-1
+    (a piece of a split session); `overlap_from` adds the turns from there up
+    to `lo`, marked as context already observed. Turn ids are those of the
+    full session."""
+    n = len(s.turns)
+    hi = n if hi is None else hi
     lines = [
         f"[{s.source}] {s.project_name} — {s.date}",
         (f"Duration: {s.metadata.session_length_minutes:.0f}min  "
          f"Turns: {s.metadata.total_turns}"),
     ]
-    for i, t in enumerate(s.turns):
-        prefix = "You" if t.role == "user" else "Agent"
-        if s.source == "git":  # commit messages: left as they were
-            lines.append(f"{prefix}: {t.content[:400]}")
-            continue
-        parts = _turn_parts(t)
-        if any(kind in ("typed", "kept") for kind, _ in parts):  # tool output alone gets no tag
-            lines.append(f"[user-turn-id {turn_id(s, i)}]")
-        lines.extend(f"{prefix}: {text}" for _, text in parts)
+    if (lo, hi) != (0, n):
+        lines.append(f"(This session is split across parts. This part shows turns {lo + 1}-{hi} of {n}.)")
+    if overlap_from is not None and overlap_from < lo:
+        lines.append(f"(Turns {overlap_from + 1}-{lo} below repeat the end of the previous part: "
+                     "context already observed. Do not report on them again.)")
+        for i in range(overlap_from, lo):
+            lines.extend(_turn_lines(s, i))
+        lines.append(f"(New turns start here: {lo + 1}-{hi}.)")
+    for i in range(lo, hi):
+        lines.extend(_turn_lines(s, i))
     return "\n".join(lines)
 
 
@@ -132,17 +163,25 @@ def _format_yesterday(doc: dict | None) -> str:
 
 # ── Context builders ──────────────────────────────────────────────────────────
 
+def _day_sessions(result: IngestResult, date: str) -> list[NormalizedSession]:
+    return [s for s in result.sessions if s.source != "git" and s.date == date]
+
+
 def _build_observer_context(
     result: IngestResult,
     date: str,
     yesterday_doc: dict | None,
+    chat_texts: list[str] | None = None,
+    part_header: str | None = None,
 ) -> str:
-    sections = []
+    """The Observer's input. `chat_texts` replaces the day's formatted chat
+    sessions (one chunk of them); `part_header` says which part of the day it is."""
+    sections = [part_header] if part_header else []
 
-    day_sessions = [s for s in result.sessions if s.source != "git" and s.date == date]
-    if day_sessions:
-        text = "\n\n---\n\n".join(_format_session(s) for s in day_sessions)
-        sections.append(f"## Chat Sessions\n\n{text}")
+    if chat_texts is None:
+        chat_texts = [_format_session(s) for s in _day_sessions(result, date)]
+    if chat_texts:
+        sections.append("## Chat Sessions\n\n" + "\n\n---\n\n".join(chat_texts))
 
     git_sessions = [s for s in result.sessions if s.source == "git" and s.date == date]
     if git_sessions:
@@ -156,6 +195,113 @@ def _build_observer_context(
     sections.append(_format_yesterday(yesterday_doc))
 
     return "\n\n".join(sections)
+
+
+# ── Chunking a day too big for one Observer call ─────────────────────────────
+
+OBSERVER_BUDGET_TOKENS = 150_000
+CHARS_PER_TOKEN = 3.5
+OBSERVER_BUDGET_CHARS = int(OBSERVER_BUDGET_TOKENS * CHARS_PER_TOKEN)
+OVERLAP_TURNS = 10
+_SEPARATOR = "\n\n---\n\n"
+_PART_HEADER_ALLOWANCE = 400
+
+
+@dataclass
+class _Unit:
+    """Whole session, or one piece of an oversize session, for packing."""
+    text: str
+    start: datetime
+    end: datetime
+
+
+@dataclass
+class ObserverPlan:
+    prompts: list[str]   # one Observer prompt per call
+    split: int           # sessions that were too big for a call and cut by turns
+    chars: int           # size of the one prompt holding the whole day, system prompt and schema included
+
+
+def _observer_prompt(date: str, context: str) -> str:
+    return f"Observe and analyze {date}.\n\n{context}"
+
+
+def _split_session(s: NormalizedSession, room: int) -> list[_Unit]:
+    """Cut one oversize session into pieces of at most `room` chars (plus the
+    overlap), only right before a typed user turn. Each piece after the first
+    starts with the last OVERLAP_TURNS turns of the piece before it."""
+    n = len(s.turns)
+    sizes = [sum(len(line) + 1 for line in _turn_lines(s, i)) for i in range(n)]
+    cuts = [i for i in range(n) if _is_cut_point(s, i)]
+    units: list[_Unit] = []
+    lo = prev_lo = 0
+    while lo < n:
+        overlap_from = max(prev_lo, lo - OVERLAP_TURNS) if units else lo
+        used = sum(sizes[overlap_from:lo])
+        end = lo
+        while end < n and (end == lo or used + sizes[end] <= room):
+            used += sizes[end]
+            end += 1
+        if end == n:
+            hi = n
+        else:
+            inside = [c for c in cuts if lo < c <= end]
+            after = [c for c in cuts if c > end]
+            # No cut inside the room: run over it to the next cut rather than split an exchange.
+            hi = inside[-1] if inside else (after[0] if after else n)
+        units.append(_Unit(
+            _format_session(s, lo, hi, overlap_from if units else None),
+            s.turns[lo].timestamp.astimezone(UTC), s.turns[hi - 1].timestamp.astimezone(UTC),
+        ))
+        prev_lo, lo = lo, hi
+    return units
+
+
+def _part_header(i: int, n: int, units: list[_Unit]) -> str:
+    start = min(u.start for u in units).astimezone().strftime("%H:%M")
+    end = max(u.end for u in units).astimezone().strftime("%H:%M")
+    return (f"## Part {i} of {n}\n\nSessions from {start} to {end}. "
+            "Other parts of the day are observed separately.")
+
+
+def plan_observer(result: IngestResult, date: str, yesterday_doc: dict | None) -> ObserverPlan:
+    """The Observer prompts for the day. A day that fits the budget gets one,
+    the same as always. A bigger one is packed in time order, whole sessions
+    per chunk; the shared context (configs, yesterday, git commits) is in every chunk."""
+    fixed = (len(OBSERVER_PROMPT) + len(json.dumps(DayObservation.model_json_schema()))
+             + len(_observer_prompt(date, _build_observer_context(result, date, yesterday_doc, chat_texts=[]))))
+    sessions = sorted(_day_sessions(result, date), key=lambda s: s.started_at.astimezone(UTC))
+    whole = [_format_session(s) for s in _day_sessions(result, date)]
+    total = fixed + sum(len(t) for t in whole) + len(_SEPARATOR) * len(whole)
+    if total <= OBSERVER_BUDGET_CHARS:
+        return ObserverPlan([_observer_prompt(date, _build_observer_context(result, date, yesterday_doc))], 0, total)
+
+    room = OBSERVER_BUDGET_CHARS - fixed - _PART_HEADER_ALLOWANCE
+    units: list[_Unit] = []
+    split = 0
+    for s in sessions:
+        text = _format_session(s)
+        if len(text) <= room:
+            units.append(_Unit(text, s.started_at.astimezone(UTC), s.ended_at.astimezone(UTC)))
+        else:
+            split += 1
+            units.extend(_split_session(s, room))
+    chunks: list[list[_Unit]] = []
+    used = 0
+    for u in units:
+        size = len(u.text) + len(_SEPARATOR)
+        if chunks and used + size <= room:
+            chunks[-1].append(u)
+            used += size
+        else:
+            chunks.append([u])
+            used = size
+    prompts = [
+        _observer_prompt(date, _build_observer_context(
+            result, date, yesterday_doc, [u.text for u in chunk], _part_header(i, len(chunks), chunk)))
+        for i, chunk in enumerate(chunks, 1)
+    ]
+    return ObserverPlan(prompts, split, total)
 
 
 def _build_synthesizer_context(
@@ -223,12 +369,62 @@ async def observe(result: IngestResult, date: str, yesterday_doc: dict | None, m
     observer_context = _build_observer_context(result, date, yesterday_doc)
     observation = await _generate(
         OBSERVER_PROMPT,
-        f"Observe and analyze {date}.\n\n{observer_context}",
+        _observer_prompt(date, observer_context),
         DayObservation,
         model,
     )
     print(f"  [Stage 1] Done. Topics: {observation.topics_raw}")
     return observation
+
+
+async def observe_part(prompt: str, model: str) -> DayObservation:
+    """Stage 1 on one chunk of a big day."""
+    return await _generate(OBSERVER_PROMPT, prompt, DayObservation, model)
+
+
+def _unique(items: list) -> list:
+    seen, out = set(), []
+    for x in items:
+        key = x.model_dump_json() if isinstance(x, BaseModel) else x
+        if key not in seen:
+            seen.add(key)
+            out.append(x)
+    return out
+
+
+def merge_lists(parts: list[DayObservation], texts: MergedText) -> DayObservation:
+    """One DayObservation from the chunks' observations. Lists are merged by
+    rule; the four free-text fields come from `texts`."""
+    followed = _unique([r for p in parts for r in p.yesterday_recs_followed])
+    ignored_everywhere = [r for r in parts[0].yesterday_recs_ignored
+                          if all(r in p.yesterday_recs_ignored for p in parts[1:])]
+    corrections = {}
+    for p in parts:
+        for c in p.turn_corrections:
+            corrections.setdefault(c.turn_id, c)
+    return DayObservation(
+        **texts.model_dump(),
+        topics_raw=_unique([x for p in parts for x in p.topics_raw]),
+        key_moments=_unique([x for p in parts for x in p.key_moments]),
+        config_changes_observed=_unique([x for p in parts for x in p.config_changes_observed]),
+        friction_observed=_unique([x for p in parts for x in p.friction_observed]),
+        model_usage_observed=_unique([x for p in parts for x in p.model_usage_observed]),
+        yesterday_recs_followed=followed,
+        yesterday_recs_ignored=[r for r in ignored_everywhere if r not in followed],
+        turn_corrections=list(corrections.values()),
+    )
+
+
+async def merge_observations(parts: list[DayObservation], date: str, model: str) -> DayObservation:
+    """Merge the chunks' observations into the day's one DayObservation."""
+    shown = [
+        f"## Part {i} of {len(parts)}\n\n" + p.model_dump_json(
+            indent=2, include={"mood_signals_user", "mood_signals_agent", "commit_drift", "day_summary"})
+        for i, p in enumerate(parts, 1)
+    ]
+    texts = await _generate(
+        MERGE_PROMPT, f"Merge the observations of {date}.\n\n" + "\n\n".join(shown), MergedText, model)
+    return merge_lists(parts, texts)
 
 
 async def reflect(

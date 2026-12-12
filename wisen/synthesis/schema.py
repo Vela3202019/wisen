@@ -113,6 +113,14 @@ class DayObservation(BaseModel):
     turn_corrections: list[TurnCorrection] = Field(default_factory=list)
 
 
+class MergedText(BaseModel):
+    """The four free-text fields of a DayObservation, merged across the chunks of a big day."""
+    mood_signals_user: str
+    mood_signals_agent: str
+    commit_drift: str
+    day_summary: str
+
+
 # ── Final output: Reflection ────────────────────────────────────────────────────
 
 class Reflection(BaseModel):
