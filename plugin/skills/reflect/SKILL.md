@@ -1,6 +1,6 @@
 ---
 name: reflect
-description: Run wisen's daily reflection for a date and summarise it (moods, friction points, the insight, recommendations). Use when the user asks how a day or yesterday went with their agents, or to run or show a wisen reflection.
+description: Run wisen's daily reflection for a date and summarise it (moods, the aha, frictions, core questions, recommendations). Use when the user asks how a day or yesterday went with their agents, or to run or show a wisen reflection.
 ---
 
 # wisen reflect
@@ -29,9 +29,10 @@ Read `<dir>/<date>.json` for the date `wisen synthesize` printed and summarise i
 
 1. your mood and the agent's mood (label plus summary)
 2. the alignment score
-3. the insight
-4. friction points, one line each
-5. recommendations, one line each, with their target
+3. the aha (title and detail), if the day has one
+4. frictions, one line each, with the status (new, recurring or resolved)
+5. core questions, one line each, with the status
+6. recommendations, one line each, with their target
 
 Quote the reflection's own words where it has them. Do not add advice of your own.
 
