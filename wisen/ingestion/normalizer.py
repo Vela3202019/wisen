@@ -72,6 +72,46 @@ def compute_metadata(turns: list[Turn]) -> SessionMetadata:
 
 
 INTERRUPTION_MARKER = "[Request interrupted by user"
+INTERRUPTION_TEXT = INTERRUPTION_MARKER + "]"  # what Claude Code writes; Pi and Codex turns are made to match
+
+
+def interruption_turn(timestamp: datetime) -> Turn:
+    """The user turn a connector adds where its agent recorded an interruption
+    in some other way, so the one marker check finds it."""
+    return Turn(role="user", content=INTERRUPTION_TEXT, timestamp=timestamp, user_text=INTERRUPTION_TEXT)
+
+
+def skill_call_name(skill: str | None) -> str:
+    """How a skill call is recorded in `Turn.tool_names`: "Skill:<skill name>"."""
+    return f"Skill:{skill}" if skill else "Skill"
+
+
+def tool_call_turn(names: list[str], timestamp: datetime) -> Turn:
+    """A placeholder for an agent message that only called tools. `fold_tool_calls` moves its names onto a real turn."""
+    return Turn(role="assistant", content="", timestamp=timestamp, has_tool_call=True, tool_names=names)
+
+
+def fold_tool_calls(turns: list[Turn]) -> list[Turn]:
+    """Drop the `tool_call_turn` placeholders (in time order) and give their tool names to the
+    agent turn before them, or the first one after if none comes before. Agents write tool
+    calls as messages of their own with no text; without this their names would be lost."""
+    out: list[Turn] = []
+    held: list[str] = []
+    for t in turns:
+        if t.role == "assistant" and not t.content:
+            prev = next((o for o in reversed(out) if o.role == "assistant"), None)
+            if prev is None:
+                held += t.tool_names
+            else:
+                prev.tool_names = prev.tool_names + t.tool_names
+                prev.has_tool_call = True
+            continue
+        if held and t.role == "assistant":
+            t.tool_names = held + t.tool_names
+            t.has_tool_call = True
+            held = []
+        out.append(t)
+    return out
 # Harness-injected user messages (notifications, command wrappers) — not human turns.
 HARNESS_RE = re.compile(r"^\s*(<(task-notification|command-name|local-command|system-reminder|bash-)|Caveat:)")
 

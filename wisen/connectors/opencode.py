@@ -18,6 +18,9 @@ from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
     compute_metadata,
+    fold_tool_calls,
+    skill_call_name,
+    tool_call_turn,
 )
 
 _DB_PATH = config.root() / ".local" / "share" / "opencode" / "opencode.db"
@@ -63,14 +66,25 @@ def _parse_data(raw) -> dict:
         return {}
 
 
+def _tool_name(part: dict) -> str:
+    """The tool a "tool" part called; for the skill tool, "Skill:<name>"."""
+    if part["tool"] == "skill":
+        inp = (part.get("state") or {}).get("input")
+        return skill_call_name(inp.get("name") if isinstance(inp, dict) else None)
+    return part["tool"]
+
+
 def _assemble(sessions, messages, parts) -> list[dict]:
     # Collect text content per message_id
     parts_by_msg: dict[str, list[str]] = {}
+    tools_by_msg: dict[str, list[str]] = {}
     for p in parts:
         mid = p["message_id"]
         d = _parse_data(p.get("data"))
         if d.get("type") == "text" and d.get("text"):
             parts_by_msg.setdefault(mid, []).append(d["text"])
+        elif d.get("type") == "tool" and d.get("tool"):
+            tools_by_msg.setdefault(mid, []).append(_tool_name(d))
 
     # Parse role from message.data, attach text content
     msgs_by_session: dict[str, list[dict]] = {}
@@ -78,6 +92,7 @@ def _assemble(sessions, messages, parts) -> list[dict]:
         d = _parse_data(m.get("data"))
         m["role"] = d.get("role", "")
         m["content"] = " ".join(parts_by_msg.get(m["id"], []))
+        m["tool_names"] = tools_by_msg.get(m["id"], [])
         msgs_by_session.setdefault(m["session_id"], []).append(m)
 
     return [
@@ -99,18 +114,22 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
             if role not in ("user", "assistant"):
                 continue
             content = m.get("content", "").strip()
+            tool_names = m["tool_names"] if role == "assistant" else []
             if not content:
+                if tool_names:
+                    turns.append(tool_call_turn(tool_names, _ts(m.get("time_created"))))
                 continue
             turns.append(Turn(
                 role=role,
                 content=content,
                 timestamp=_ts(m.get("time_created")),
+                has_tool_call=bool(tool_names),
+                tool_names=tool_names,
             ))
 
+        turns = fold_tool_calls(sorted(turns, key=lambda t: t.timestamp))
         if not turns:
             continue
-
-        turns.sort(key=lambda t: t.timestamp)
         session_date = turns[0].timestamp.date().isoformat()
         if date and session_date != date:
             continue

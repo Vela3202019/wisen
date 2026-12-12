@@ -53,6 +53,9 @@ from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
     compute_metadata,
+    fold_tool_calls,
+    skill_call_name,
+    tool_call_turn,
 )
 
 _CLAUDE_DIR = config.root() / ".claude" / "projects"
@@ -107,10 +110,16 @@ def _extract_text(content) -> str:
 def _extract_tool_names(content) -> list[str]:
     if not isinstance(content, list):
         return []
-    return [
-        b["name"] for b in content
-        if isinstance(b, dict) and b.get("type") == "tool_use" and "name" in b
-    ]
+    names = []
+    for b in content:
+        if not (isinstance(b, dict) and b.get("type") == "tool_use" and "name" in b):
+            continue
+        if b["name"] == "Skill":
+            inp = b.get("input")
+            names.append(skill_call_name(inp.get("skill") if isinstance(inp, dict) else None))
+        else:
+            names.append(b["name"])
+    return names
 
 
 def _plain_text(content) -> str:
@@ -200,10 +209,11 @@ def _events_to_turns(events: list[dict]) -> list[Turn]:
         last_ts = ts
 
         text = _extract_text(content)
-        if not text.strip():
-            continue
-
         tool_names = _extract_tool_names(content) if role == "assistant" else []
+        if not text.strip():
+            if tool_names:
+                turns.append(tool_call_turn(tool_names, ts))
+            continue
 
         turns.append(Turn(
             role=role,
@@ -215,7 +225,7 @@ def _events_to_turns(events: list[dict]) -> list[Turn]:
             tool_rejected=role == "user" and bool(_tool_rejection_text(content)),
         ))
 
-    return sorted(turns, key=lambda t: t.timestamp)
+    return fold_tool_calls(sorted(turns, key=lambda t: t.timestamp))
 
 
 async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
