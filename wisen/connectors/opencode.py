@@ -3,7 +3,9 @@ Reads opencode sessions from ~/.local/share/opencode/opencode.db (SQLite).
 
 Schema (v1.17+):
   session  — id, title, directory, time_created, time_updated
-  message  — id, session_id, time_created, data (JSON: {role, ...})
+  message  — id, session_id, time_created, data (JSON: {role, ...}); an assistant message's
+             data also holds "modelID" (the model) and, for some models, "variant" (the
+             reasoning setting, e.g. "high")
   part     — id, message_id, session_id, time_created, data (JSON: {type, text, ...})
 """
 import json
@@ -91,6 +93,8 @@ def _assemble(sessions, messages, parts) -> list[dict]:
     for m in messages:
         d = _parse_data(m.get("data"))
         m["role"] = d.get("role", "")
+        m["model"] = d.get("modelID") if m["role"] == "assistant" else None
+        m["effort"] = d.get("variant") if m["model"] else None
         m["content"] = " ".join(parts_by_msg.get(m["id"], []))
         m["tool_names"] = tools_by_msg.get(m["id"], [])
         msgs_by_session.setdefault(m["session_id"], []).append(m)
@@ -117,7 +121,7 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
             tool_names = m["tool_names"] if role == "assistant" else []
             if not content:
                 if tool_names:
-                    turns.append(tool_call_turn(tool_names, _ts(m.get("time_created"))))
+                    turns.append(tool_call_turn(tool_names, _ts(m.get("time_created")), m["model"], m["effort"]))
                 continue
             turns.append(Turn(
                 role=role,
@@ -125,6 +129,8 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
                 timestamp=_ts(m.get("time_created")),
                 has_tool_call=bool(tool_names),
                 tool_names=tool_names,
+                model=m["model"],
+                effort=m["effort"],
             ))
 
         turns = fold_tool_calls(sorted(turns, key=lambda t: t.timestamp))

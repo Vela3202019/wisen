@@ -162,7 +162,7 @@ DRAFT = ReflectionDraft.model_validate(_doc(DATE))
 
 
 def test_context_holds_only_today_and_reflect_fills_the_copied_fields():
-    facts_ = facts.DayFacts(date=DATE, sessions=[], repos=[], tools={}, skills={}, config_changes=[],
+    facts_ = facts.DayFacts(date=DATE, sessions=[], repos=[], tools={}, skills={}, models_by_agent={}, config_changes=[],
                             configs_without_history=0)
     context = agent._build_synthesizer_context(OBS, facts_)
     assert "## DayObservation" in context and "## DayFacts" in context and "calm" in context

@@ -36,6 +36,8 @@ entry appended) back to the root.
   {"type": "compaction", "id": "f6g7h8i9", "parentId": "e5f6g7h8", "timestamp": "…",
    "summary": "User discussed X…", "firstKeptEntryId": "c3d4e5f6"}
 
+  # An assistant message also carries "model" (the model that answered) and
+  # "thinkingLevel" (the reasoning setting), both read per message.
   # compaction, model_change, thinking_level_change, usage, label, session_info, custom,
   # custom_message, branch_summary, context_edit — no conversational turn; dropped
 
@@ -254,10 +256,13 @@ def _session_turns(path: list[dict]) -> list[Turn]:
             content = msg.get("content")
             role = msg.get("role")
             tool_names = []
+            model = effort = None
             if role == "user":
                 text = _block_text(content)
             elif role == "assistant":
                 text = _block_text(content)
+                model = msg.get("model")
+                effort = msg.get("thinkingLevel") if model else None
                 tool_names = [
                     b["name"] for b in content or []
                     if isinstance(b, dict) and b.get("type") == "toolCall" and "name" in b
@@ -278,9 +283,11 @@ def _session_turns(path: list[dict]) -> list[Turn]:
                 timestamp=ts,
                 has_tool_call=bool(tool_names),
                 tool_names=tool_names,
+                model=model,
+                effort=effort,
             ))
         elif tool_names:
-            turns.append(tool_call_turn(tool_names, ts))
+            turns.append(tool_call_turn(tool_names, ts, model, effort))
         # An abort is the user stopping the agent; "error" is the provider failing, so it is not one.
         if role == "assistant" and msg.get("stopReason") == "aborted":
             turns.append(interruption_turn(ts))

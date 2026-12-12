@@ -6,7 +6,8 @@ Session files live in:
 
 Each JSONL line: { timestamp, type, payload }
 Relevant types:
-  session_meta   — session id, cwd, model
+  session_meta   — session id, cwd
+  turn_context   — one per turn: the model and effort the turn runs on
   response_item  — { type:"message", role:"user"|"assistant"|"developer", content:[{type,text}] }
   event_msg      — user_message events with plain text
 
@@ -14,7 +15,12 @@ Example events:
 
   # Session header — one per file; supplies session_id + project_path
   {"timestamp": "2026-07-21T09:12:01.000Z", "type": "session_meta",
-   "payload": {"id": "0198f2…", "cwd": "/Users/me/proj", "model": "gpt-5.6-terra"}}
+   "payload": {"id": "0198f2…", "cwd": "/Users/me/proj"}}
+
+  # Start of each turn — the model and effort for the agent messages after it,
+  # until the next turn_context (a session can change model between turns)
+  {"timestamp": "…", "type": "turn_context",
+   "payload": {"model": "gpt-5.6-terra", "effort": "medium", …}}
 
   # Conversation messages — nested under payload, content is a block list
   {"timestamp": "…", "type": "response_item",
@@ -92,6 +98,7 @@ def _parse_session_file(path: Path) -> list[NormalizedSession]:
     project_name = repo_name(cwd) if cwd else path.stem
 
     turns: list[Turn] = []
+    model = effort = None   # from the latest turn_context
 
     for e in events:
         etype = e.get("type")
@@ -103,10 +110,14 @@ def _parse_session_file(path: Path) -> list[NormalizedSession]:
         except ValueError:
             ts = datetime.now(UTC)
 
+        if etype == "turn_context":
+            model, effort = payload.get("model"), payload.get("effort")
+            continue
+
         # response_item: assistant or user message
         if etype == "response_item":
             if payload.get("type") in _TOOL_CALL_TYPES and payload.get("name"):
-                turns.append(tool_call_turn([payload["name"]], ts))
+                turns.append(tool_call_turn([payload["name"]], ts, model, effort))
                 continue
             role = payload.get("role", "")
             if role in _SKIP_ROLES:
@@ -131,6 +142,8 @@ def _parse_session_file(path: Path) -> list[NormalizedSession]:
                 role=role,
                 content=text,
                 timestamp=ts,
+                model=model if role == "assistant" else None,
+                effort=effort if role == "assistant" else None,
             ))
 
         # event_msg with user_message type — captures the raw user prompt text

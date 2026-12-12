@@ -11,9 +11,11 @@ Example events (one JSON object per line):
    "message": {"role": "user", "content": "fix the failing test"}}
 
   # Assistant message — content is a LIST of typed blocks; tool_use
-  # contributes only its name (args dropped)
-  {"type": "assistant", "sessionId": "7f5a…", "timestamp": "…",
-   "message": {"role": "assistant", "content": [
+  # contributes only its name (args dropped). message.model is the model that
+  # answered; the event's "effort" is the effort setting (absent on some events).
+  # A model of "<synthetic>" is Claude Code's own placeholder reply, not a model.
+  {"type": "assistant", "sessionId": "7f5a…", "timestamp": "…", "effort": "high",
+   "message": {"role": "assistant", "model": "claude-opus-5-5", "content": [
      {"type": "text", "text": "The fixture path moved. Fixing it."},
      {"type": "tool_use", "id": "toolu_01AB…", "name": "Edit", "input": {…}}]}}
 
@@ -83,6 +85,7 @@ def _encode_project_path(path: str) -> str:
 # any session. They are not the owner's work, so they are never ingested:
 # wisen does not reflect on its own reflection runs.
 _OWN_PROJECT = _encode_project_path(str(config.cli_cwd().resolve()))
+SYNTHETIC_MODEL = "<synthetic>"
 TOOL_REJECTION_MARKER = "The user doesn't want to proceed with this tool use"
 
 
@@ -213,9 +216,11 @@ def _events_to_turns(events: list[dict]) -> list[Turn]:
 
         text = _extract_text(content)
         tool_names = _extract_tool_names(content) if role == "assistant" else []
+        model = msg.get("model") if role == "assistant" and msg.get("model") != SYNTHETIC_MODEL else None
+        effort = e.get("effort") if model else None
         if not text.strip():
             if tool_names:
-                turns.append(tool_call_turn(tool_names, ts))
+                turns.append(tool_call_turn(tool_names, ts, model, effort))
             continue
 
         turns.append(Turn(
@@ -226,6 +231,8 @@ def _events_to_turns(events: list[dict]) -> list[Turn]:
             tool_names=tool_names,
             user_text=_plain_text(content) if role == "user" else None,
             tool_rejected=role == "user" and bool(_tool_rejection_text(content)),
+            model=model,
+            effort=effort,
         ))
 
     return fold_tool_calls(sorted(turns, key=lambda t: t.timestamp))

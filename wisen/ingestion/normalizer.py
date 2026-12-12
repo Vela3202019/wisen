@@ -13,6 +13,8 @@ class Turn(BaseModel):
     tool_names: list[str] = []
     user_text: str | None = None
     tool_rejected: bool = False
+    model: str | None = None    # agent turns only: the model the agent's own file names for this turn
+    effort: str | None = None   # the effort or reasoning setting, only where the file writes it next to the model
 
 
 class SessionMetadata(BaseModel):
@@ -33,6 +35,10 @@ class NormalizedSession(BaseModel):
     turns: list[Turn]         # held in memory for synthesis; NOT persisted to the store
     metadata: SessionMetadata
     raw_source_path: str      # local path — synthesis agent re-reads this for content
+
+    def models(self) -> list[str]:
+        """The models the session used, in the order they first appear. Empty when the agent's files do not name one."""
+        return list(dict.fromkeys(t.model for t in self.turns if t.model))
 
     def meta_doc(self) -> dict:
         """Storable dict: metadata signals only, no turns content."""
@@ -86,30 +92,39 @@ def skill_call_name(skill: str | None) -> str:
     return f"Skill:{skill}" if skill else "Skill"
 
 
-def tool_call_turn(names: list[str], timestamp: datetime) -> Turn:
+def tool_call_turn(names: list[str], timestamp: datetime, model: str | None = None,
+                   effort: str | None = None) -> Turn:
     """A placeholder for an agent message that only called tools. `fold_tool_calls` moves its names onto a real turn."""
-    return Turn(role="assistant", content="", timestamp=timestamp, has_tool_call=True, tool_names=names)
+    return Turn(role="assistant", content="", timestamp=timestamp, has_tool_call=True, tool_names=names,
+                model=model, effort=effort)
 
 
 def fold_tool_calls(turns: list[Turn]) -> list[Turn]:
     """Drop the `tool_call_turn` placeholders (in time order) and give their tool names to the
     agent turn before them, or the first one after if none comes before. Agents write tool
-    calls as messages of their own with no text; without this their names would be lost."""
+    calls as messages of their own with no text; without this their names would be lost.
+    A placeholder's model goes to that turn only if the turn has none."""
     out: list[Turn] = []
     held: list[str] = []
+    held_model: tuple[str | None, str | None] = (None, None)
     for t in turns:
         if t.role == "assistant" and not t.content:
             prev = next((o for o in reversed(out) if o.role == "assistant"), None)
             if prev is None:
                 held += t.tool_names
+                held_model = held_model if held_model[0] else (t.model, t.effort)
             else:
                 prev.tool_names = prev.tool_names + t.tool_names
                 prev.has_tool_call = True
+                if prev.model is None:
+                    prev.model, prev.effort = t.model, t.effort
             continue
         if held and t.role == "assistant":
             t.tool_names = held + t.tool_names
+            if t.model is None:
+                t.model, t.effort = held_model
             t.has_tool_call = True
-            held = []
+            held, held_model = [], (None, None)
         out.append(t)
     return out
 # Harness-injected user messages (notifications, command wrappers) — not human turns.

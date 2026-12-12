@@ -15,8 +15,10 @@ How the Observer gets them:
                `config_diff` kinds of `read_context` (`format_stats`, `format_config_diff`)
   full mode    the same session lines, as one block (`session_block`)
 
+Models come from each agent's own files (`Turn.model`, `Turn.effort`); an agent
+that does not write one has none here, and nothing is guessed.
+
 Left out, because no source is reliable:
-  model used per agent  the connectors do not record the model of a session
   config file history   outside a git repo (`~/.claude/CLAUDE.md` and the like)
                         nothing records an edit, and wisen's home repo only holds
                         the Gardener's own changes; `configs_without_history`
@@ -53,6 +55,12 @@ _DETECTOR_FIELDS = {"tool-rejection": "rejections", "interruption": "interruptio
                     "explicit-correction": "corrections", "rephrase-storm": "fast_followups"}
 
 
+class ModelUse(BaseModel):
+    model: str
+    effort: str | None = None    # the agent's effort or reasoning setting, where its file writes one
+    agent_turns: int
+
+
 class SessionFacts(BaseModel):
     id: str                      # s1, s2, ... in start order: the id `list_sessions` shows
     source: str
@@ -72,6 +80,7 @@ class SessionFacts(BaseModel):
     hedges: int
     tools: dict[str, int] = {}
     skills: dict[str, int] = {}
+    models: list[ModelUse] = []  # agent turns per model and effort, in first-use order; empty if the agent names none
 
 
 class RepoFacts(BaseModel):
@@ -95,6 +104,7 @@ class DayFacts(BaseModel):
     repos: list[RepoFacts]
     tools: dict[str, int]
     skills: dict[str, int]
+    models_by_agent: dict[str, list[str]]   # per agent (source): the models its sessions used that day
     config_changes: list[ConfigChange]
     configs_without_history: int
 
@@ -155,6 +165,11 @@ def _mean(values: list[int]) -> int:
     return round(sum(values) / len(values))
 
 
+def _model_uses(s: NormalizedSession) -> list[ModelUse]:
+    counts = Counter((t.model, t.effort) for t in s.turns if t.role == "assistant" and t.model)
+    return [ModelUse(model=m, effort=e, agent_turns=n) for (m, e), n in counts.items()]
+
+
 def session_facts(key: str, s: NormalizedSession) -> SessionFacts:
     typed_turns = sum(any(kind == "typed" for kind, _ in full_parts(t)) for t in s.turns if t.role == "user")
     found: dict[str, list[str]] = {f: [] for f in _DETECTOR_FIELDS.values()}
@@ -177,12 +192,17 @@ def session_facts(key: str, s: NormalizedSession) -> SessionFacts:
         hedges=sum(len(HEDGE_RE.findall(t.content)) for t in s.turns if t.role == "assistant"),
         tools={n: c for n, c in names.most_common() if not _is_skill(n)},
         skills=dict(skills.most_common()),
+        models=_model_uses(s),
     )
 
 
 def _top(counts: dict[str, int], n: int = TOP_TOOLS) -> str:
     items = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
     return ",".join(f"{name}:{c}" for name, c in items[:n]) + (f",+{len(items) - n}" if len(items) > n else "")
+
+
+def _models_column(f: SessionFacts) -> str:
+    return ",".join(f"{u.model}{'/' + u.effort if u.effort else ''}:{u.agent_turns}" for u in f.models) or "-"
 
 
 def _flat(text: str) -> str:
@@ -196,7 +216,7 @@ def session_line(f: SessionFacts, s: NormalizedSession) -> str:
     return (f"{f.id} {f.source} {f.project} {f.started}–{f.ended} typed={f.typed_turns} tools={f.tool_calls} "
             f"rej={len(f.rejections)} int={len(f.interruptions)} corr={len(f.corrections)} "
             f"fast={len(f.fast_followups)} agent={f.agent_turns} len={trend} hedge={f.hedges} "
-            f"used={_top({**f.tools, **{'Skill:' + k: v for k, v in f.skills.items()}}) or '-'}"
+            f"model={_models_column(f)} used={_top({**f.tools, **{'Skill:' + k: v for k, v in f.skills.items()}}) or '-'}"
             f' | "{_flat(first_message(s))[:FIRST_MESSAGE_CHARS]}"')
 
 
@@ -209,7 +229,8 @@ def session_block(result: IngestResult, date: str) -> str:
             "Counted by code from the transcripts, so exact. Columns: typed turns, tool calls, "
             "rejections (rej), interruptions (int), correction words (corr), fast follow-ups (fast), "
             "agent turns, mean typed-prompt length in characters from the first third of the session "
-            "to the last (len), agent hedges (hedge), tools and skills used with counts (used).\n\n"
+            "to the last (len), agent hedges (hedge), models the agent named, as model/effort:agent turns (model; - if the agent writes none), "
+            "tools and skills used with counts (used).\n\n"
             + "\n".join(lines))
 
 
@@ -287,9 +308,14 @@ def day_facts(result: IngestResult, date: str) -> DayFacts:
     for f in sessions:
         tools.update(f.tools)
         skills.update(f.skills)
+    models_by_agent: dict[str, list[str]] = {}
+    for f in sessions:
+        seen = models_by_agent.setdefault(f.source, [])
+        seen += [u.model for u in f.models if u.model not in seen]
     changes, without = config_changes(result.configs, date)
     return DayFacts(date=date, sessions=sessions, repos=repo_facts(result, date),
                     tools=dict(tools.most_common()), skills=dict(skills.most_common()),
+                    models_by_agent={a: m for a, m in models_by_agent.items() if m},
                     config_changes=changes, configs_without_history=without)
 
 
@@ -312,6 +338,8 @@ def format_stats(f: DayFacts) -> str:
         f"{len(f.sessions)} sessions ({agents}): " + ", ".join(f"{k} {v}" for k, v in total.items()),
         "tools: " + (", ".join(f"{k} {v}" for k, v in f.tools.items()) or "none"),
         "skills: " + (", ".join(f"{k} {v}" for k, v in f.skills.items()) or "none"),
+        "models per agent: " + ("; ".join(f"{a} {', '.join(m)}" for a, m in sorted(f.models_by_agent.items()))
+                                or "none named by any agent"),
         "commits against sessions, per repo:",
     ]
     lines += [f"  {r.repo}: {r.commits} commits, {r.files_changed} files changed, {r.sessions} sessions"

@@ -198,8 +198,8 @@ def test_list_sessions_columns():
     out = SearchTools(_day(), DATE, None).list_sessions().splitlines()
     assert len(out) == 3
     assert ("s1 claude-code wisen 09:00–09:20 typed=6 tools=3 rej=1 int=1 corr=1 fast=1 "
-            "agent=2 len=24→11 hedge=3 used=Bash:1,Edit:1,Skill:review:1 | ") in out[0]
-    assert "len=- hedge=0 used=Skill:ship:2,Bash:1 | " in out[1]
+            "agent=2 len=24→11 hedge=3 model=- used=Bash:1,Edit:1,Skill:review:1 | ") in out[0]
+    assert "len=- hedge=0 model=- used=Skill:ship:2,Bash:1 | " in out[1]
     print("✓ search mode: list_sessions carries the per-session facts as columns")
 
 
