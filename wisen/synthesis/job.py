@@ -14,8 +14,9 @@ returned as a `Skipped`, which each entry point prints or reports.
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from wisen import config
 from wisen.ingestion.pipeline import ingest_all, ingest_sessions
-from wisen.jobs import Job, JobContext, JobEngine, get_engine
+from wisen.jobs import Job, JobContext, JobEngine, PermanentFailure, get_engine
 from wisen.llm import get_model
 from wisen.store import get_store
 from wisen.synthesis import agent
@@ -49,6 +50,10 @@ async def _enqueue_garden(engine: JobEngine, date: str) -> Job:
 
 async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
     date = args["date"]
+    try:
+        observer_mode = config.observer_mode()
+    except ValueError as e:
+        raise PermanentFailure(str(e)) from e
     yesterday_doc, past_docs = await agent.load_history(date)
     model = get_model()
 
@@ -84,7 +89,7 @@ async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
         return (await _enqueue_garden(ctx.engine, date)).id
 
     await ctx.step("garden", queue_garden, replay_safe=True)
-    return {"date": date}
+    return {"date": date, "observer_mode": observer_mode}
 
 
 async def enqueue_day(date: str) -> Job:

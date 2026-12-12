@@ -11,6 +11,12 @@
 # Prefer an API key? Synthesize on the API chat model below instead (`model`
 # must then be an API model, not claude-sdk:*):
 # synth_model = "api"
+# How the Observer reads the day (WISEN_OBSERVER_MODE, or `wisen synthesize
+# --observer-mode`). "full" (the default) puts the day's sessions in its context.
+# "search" keeps them out and lets it explore them through four tools (a
+# session index, search, read by position, configs/commits); on the subscription
+# Claude Code's own harness runs that loop and compacts its context.
+# observer_mode = "full"
 
 # The model for chat and the Gardener (WISEN_MODEL). Unset, they run on your
 # Claude subscription through the Claude Agent SDK (claude-sdk:sonnet), which

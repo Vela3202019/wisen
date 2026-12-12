@@ -3,7 +3,7 @@ wisen command-line interface.
 
   wisen demo                      a sample reflection and Gardener proposal (no model, no history)
   wisen doctor                    agent sessions found, model readiness, the command to run next
-  wisen synthesize [YYYY-MM-DD] [--force]   ingest + synthesize one day (default: yesterday, or
+  wisen synthesize [YYYY-MM-DD] [--force] [--observer-mode full|search]   ingest + synthesize one day (default: yesterday, or
                                   the latest day with sessions in the past two weeks); skipped when the day has no sessions or its reflection
                                   already covers them, unless --force
   wisen serve [--host] [--port]   run the API server (needs the [server] extra)
@@ -49,7 +49,7 @@ async def _default_day() -> str | None:
     return latest
 
 
-async def _synthesize(date: str | None, force: bool) -> None:
+async def _synthesize(date: str | None, force: bool, observer_mode: str | None = None) -> None:
     from wisen.synthesis.job import Skipped, garden_day, synthesize_day
 
     if date is None and force:
@@ -59,6 +59,8 @@ async def _synthesize(date: str | None, force: bool) -> None:
         if date is None:
             raise SystemExit(f"no agent sessions in the past {LOOKBACK_DAYS} days under {config.root()}: "
                              "`wisen doctor` shows what wisen looked for, `wisen demo` a sample day")
+    if observer_mode:
+        os.environ["WISEN_OBSERVER_MODE"] = observer_mode   # env wins over the config file
     started = datetime.now(UTC)
     print(f"[{started.isoformat()}] synthesizing {date}")
     job = await synthesize_day(date, force=force)
@@ -289,6 +291,9 @@ def main() -> None:
                                             "in the past 14 days)")
     sy.add_argument("--force", action="store_true",
                     help="run even if the day has no sessions or its reflection already covers them")
+    sy.add_argument("--observer-mode", choices=config.OBSERVER_MODES,
+                    help="full: sessions in the Observer's context (default); search: the Observer "
+                         "explores them through tools (WISEN_OBSERVER_MODE, [model].observer_mode)")
 
     sv = sub.add_parser("serve", help="run the API server")
     sv.add_argument("--host", default="127.0.0.1")
@@ -370,7 +375,7 @@ def main() -> None:
         from wisen.doctor import main as doctor_main
         raise SystemExit(doctor_main())
     elif args.cmd == "synthesize":
-        asyncio.run(_synthesize(args.date, args.force))
+        asyncio.run(_synthesize(args.date, args.force, args.observer_mode))
     elif args.cmd == "serve":
         _serve(args.host, args.port, args.reload)
     elif args.cmd == "export":
