@@ -15,12 +15,18 @@ What maps, and from where. All of it is copied by code; no model is involved:
   agent_mood           agent_mood (quote from `evidence`)
   topics               mind_map_nodes
   alignment_label      the score bands of schema.BANDS
+  harness_proposals    recommendations (second conversion, plan step 9): each one becomes one item with
+                       needs_change true, target owner, `change` from `action`, `reason` from `reason`.
+                       A recommendation never named an exact edit of a file, so it cannot be a file item,
+                       and it named no model change. Its old target (claude-md, agents-md, mcp-config,
+                       prompt-style, workflow) is counted in the stats and then dropped.
 
-What has no source stays empty: `evidence_turn_id` is "" on every converted item (an id is never
-invented for an old day), `recurring_days` is empty, `why_now` is "". A friction_delta that matches
-no friction_point is left out, and so are `tldr`, `synthesis_context` and the fields dropped before
-(mind_map_edges, agent_question, config_diffs, model_usage, seven_day_pattern).
-`recommendations` and the date are unchanged.
+What has no source stays empty. On every converted proposal `friction` is "" and `evidence` is []
+(a recommendation named no friction and quoted nothing; nothing is invented). `evidence_turn_id` is ""
+on every converted item (an id is never invented for an old day), `recurring_days` is empty,
+`why_now` is "". A friction_delta that matches no friction_point is left out, and so are `tldr`,
+`synthesis_context` and the fields dropped before (mind_map_edges, agent_question, config_diffs,
+model_usage, seven_day_pattern). The date is unchanged.
 """
 from collections import Counter
 
@@ -45,7 +51,7 @@ def _mood(old: dict) -> dict:
 
 
 def is_old(doc: dict) -> bool:
-    return any(key in doc for key in REMOVED)
+    return any(key in doc for key in REMOVED) or "recommendations" in doc
 
 
 def convert(doc: dict, stats: Counter | None = None) -> dict:
@@ -53,6 +59,29 @@ def convert(doc: dict, stats: Counter | None = None) -> dict:
     if not is_old(doc):
         return doc
     stats = Counter() if stats is None else stats
+    out = _fields(doc, stats) if any(key in doc for key in REMOVED) else dict(doc)
+    if "recommendations" in out:
+        out["harness_proposals"] = _proposals(out.pop("recommendations") or [], stats)
+    stats["docs"] += 1
+    return out
+
+
+def _proposals(recommendations: list[dict], stats: Counter) -> list[dict]:
+    """One owner item for each recommendation that has an action."""
+    items = []
+    for r in recommendations:
+        stats[f"recommendation_{r.get('target')}"] += 1
+        if not (r.get("action") or "").strip():
+            stats["recommendations_left_out"] += 1
+            continue
+        items.append({"friction": "", "needs_change": True, "reason": r.get("reason", ""), "target": "owner",
+                      "change": r["action"], "evidence": []})
+    stats["harness_proposals"] += len(items)
+    return items
+
+
+def _fields(doc: dict, stats: Counter) -> dict:
+    """The conversion of plan step 7: the fields that were renamed, merged or removed."""
     out = {k: v for k, v in doc.items() if k not in REMOVED}
 
     if insight := (doc.get("insight") or "").strip():
@@ -101,5 +130,4 @@ def convert(doc: dict, stats: Counter | None = None) -> dict:
 
     if isinstance(doc.get("alignment_score"), int | float):
         out["alignment_label"] = label_for_score(doc["alignment_score"])
-    stats["docs"] += 1
     return out

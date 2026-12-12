@@ -12,6 +12,7 @@ import claude_agent_sdk
 from claude_agent_sdk import ResultMessage
 
 from tests.test_claude_cli import _env, _no_config
+from wisen.gardener.targets import SnapshotFiles
 from wisen.reflection_tools import HIT_CAP, READABLE_FIELDS
 from wisen.store import SqliteStore
 from wisen.synthesis import agent, facts, history_tools
@@ -41,7 +42,9 @@ def _doc(day: str, score=0.5, label="friction", topics=("hooks",), friction="age
         "alignment_score": score, "alignment_label": label,
         "frictions": [{"kind": "unclear-prompt", "title": "Test command guessed", "detail": friction,
                        "quote": QUOTE, "evidence_turn_id": "t1", "status": "new", "recurring_days": []}],
-        "recommendations": [{"target": "claude-md", "action": "Name the test command.", "reason": "asked twice"}],
+        "harness_proposals": [{"friction": "Test command guessed", "needs_change": True, "reason": "asked twice",
+                               "target": "owner", "change": "Name the test command.",
+                               "evidence": [{"date": day, "quote": QUOTE}]}],
         "yesterday_changes": [],
     }
     doc.update(extra)
@@ -56,7 +59,7 @@ def _store(*docs):
 
 
 def _tools(*docs, date=DATE):
-    return HistoryTools(_store(*docs), date)
+    return HistoryTools(_store(*docs), date, SnapshotFiles({}), None, set())
 
 
 def run(tools, name, **args):
@@ -105,8 +108,8 @@ def test_removed_fields_cannot_be_read_or_searched():
 
 def test_read_past_reflection_named_fields_and_errors():
     t = _tools(_doc("2026-12-09"))
-    out = json.loads(run(t, "read_past_reflection", date="2026-12-09", fields=["frictions", "recommendations"]))
-    assert set(out) == {"date", "frictions", "recommendations"}
+    out = json.loads(run(t, "read_past_reflection", date="2026-12-09", fields=["frictions", "harness_proposals"]))
+    assert set(out) == {"date", "frictions", "harness_proposals"}
     assert out["frictions"][0]["detail"] == "agents guess the test command"
     assert t.days_read == {"2026-12-09"}
     for args, text in [({"date": "2026-12-01", "fields": ["aha"]}, "no reflection for 2026-12-01"),
@@ -178,7 +181,7 @@ def test_context_holds_only_today_and_reflect_sets_the_code_fields():
     tmp = Path(tempfile.mkdtemp())
     agent._run_synthesizer, history_tools.TRACE_DIR = fake, tmp
     try:
-        reflection = asyncio.run(agent.reflect(OBS, facts_, DATE, "m", _store(_doc("2026-12-09"))))
+        reflection = asyncio.run(agent.reflect(OBS, facts_, DATE, "m", _store(_doc("2026-12-09")), SnapshotFiles({}))).reflection
     finally:
         agent._run_synthesizer, history_tools.TRACE_DIR = saved
     assert seen["context"] == context
@@ -232,7 +235,9 @@ def test_sdk_run_options_tools_and_safety_stop():
     assert o.tools == [] and o.strict_mcp_config and o.setting_sources == [] and o.max_turns == history_tools.MAX_TURNS
     assert o.env == {"ANTHROPIC_API_KEY": ""} and o.model == "sonnet" and o.system_prompt == "SYSTEM"
     assert o.allowed_tools == [f"mcp__wisen_synthesizer__{n}" for n in history_tools.TOOL_SPECS]
-    assert list(history_tools.TOOL_SPECS) == ["list_past_reflections", "search_past_reflections", "read_past_reflection"]
+    assert list(history_tools.TOOL_SPECS) == ["list_past_reflections", "search_past_reflections", "read_past_reflection",
+                                              "list_instruction_files_loaded", "read_instruction_file",
+                                              "list_past_file_proposals"]
     assert fake.prompt == f"Synthesize the Reflection for {DATE}.\n\nCONTEXT"
     assert draft.alignment_score == 0.5 and run["max_turns_hit"] is False and t.trace.calls[0]["tool"] == "list_past_reflections"
     fake2 = _FakeQuery([], text="Here:\n" + DRAFT.model_dump_json())
@@ -243,10 +248,10 @@ def test_sdk_run_options_tools_and_safety_stop():
         assert f"{history_tools.MAX_TURNS}-turn safety limit" in str(e)
     else:
         raise AssertionError
-    print("✓ sdk run: three tools only, subscription env, one max_turns stop, date and context up front")
+    print("✓ sdk run: our six tools only, subscription env, one max_turns stop, date and context up front")
 
 
-def test_api_runner_has_the_three_tools_and_calls_them():
+def test_api_runner_has_the_six_tools_and_calls_them():
     from pydantic_ai.messages import ModelResponse, ToolCallPart
     from pydantic_ai.models.function import AgentInfo, FunctionModel
 
@@ -260,9 +265,10 @@ def test_api_runner_has_the_three_tools_and_calls_them():
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, DRAFT.model_dump())])
 
     draft, run = asyncio.run(history_tools.run_api(t, "SYSTEM", "CONTEXT", FunctionModel(model)))
-    assert seen_tools == ["list_past_reflections", "read_past_reflection", "search_past_reflections"]
+    assert seen_tools == ["list_instruction_files_loaded", "list_past_file_proposals", "list_past_reflections",
+                          "read_instruction_file", "read_past_reflection", "search_past_reflections"]
     assert t.days_read == {"2026-12-09"} and draft.alignment_score == 0.5 and run["runner"] == "pydantic-ai"
-    print("✓ api runner: pydantic-ai agent with the same three tools")
+    print("✓ api runner: pydantic-ai agent with the same six tools")
 
 
 # ── the chat agent reads through the same code ──
@@ -305,7 +311,7 @@ def test_chat_has_the_same_three_tools_and_no_old_ones():
     from wisen.chat import agent as chat
     from wisen.reflection_tools import TOOL_NAMES
 
-    assert [t.name for t in chat._reflection_tools()] == list(TOOL_NAMES) == list(history_tools.TOOL_SPECS)
+    assert [t.name for t in chat._reflection_tools()] == list(TOOL_NAMES) == list(history_tools.TOOL_SPECS)[:3]   # the Synthesizer has three more
     assert not hasattr(chat, "get_reflection") and not hasattr(chat, "list_reflections")
     for name in TOOL_NAMES:
         assert f"- {name} " in chat._SYSTEM_PROMPT, name
@@ -327,7 +333,7 @@ def test_chat_reads_the_latest_day_the_synthesizer_cannot():
         (kind, n) for n in ("list_past_reflections", "read_past_reflection", "search_past_reflections")
         for kind in ("tool_call", "tool_result")]
     assert [e["summary"] for e in events if e["type"] == "tool_result"] == ["2 days", "loaded", "1 match"]
-    synth = HistoryTools(store, "2026-12-10")        # the same store, with the Synthesizer's limit
+    synth = HistoryTools(store, "2026-12-10", SnapshotFiles({}), None, set())        # the same store, with the Synthesizer's limit
     assert run(synth, "read_past_reflection", date="2026-12-10", fields=["aha"]).startswith("error: date must be before")
     print("✓ chat: no date limit, same output; the Synthesizer's limit is a parameter of the same code")
 
@@ -337,7 +343,7 @@ def test_chat_and_synthesizer_outputs_are_identical_below_the_limit():
     replies, _ = _chat_run(store, [("list_past_reflections", {"before_date": DATE, "limit": 5}),
                                    ("read_past_reflection", {"date": "2026-12-09", "fields": ["user_mood", "aha"]}),
                                    ("search_past_reflections", {"text": "name the test"})])
-    synth = HistoryTools(store, DATE)
+    synth = HistoryTools(store, DATE, SnapshotFiles({}), None, set())
     assert replies == [run(synth, "list_past_reflections", before_date=DATE, limit=5),
                        run(synth, "read_past_reflection", date="2026-12-09", fields=["user_mood", "aha"]),
                        run(synth, "search_past_reflections", text="name the test")]

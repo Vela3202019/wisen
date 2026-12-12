@@ -8,10 +8,11 @@ every model is a fake.
     server rejects one that is unredacted or off the schema
   - two laptops send their Observer's notes and their editable files, then
     sleep: the morning reflection is made on the server from those packets,
-    as ONE reflection for the day, and the Gardener drafts from the snapshot
+    as ONE reflection for the day, and the Synthesizer proposes a file change
+    against the snapshot
   - with mock models that echo their prompts, no fixture marker (a secret, a
-    path, an email, a file the Gardener may not edit, a field off the packet
-    schema) appears in any server-side prompt or row
+    path, an email, a file wisen may not change, a field off the packet
+    schema) appears in any server-side prompt, tool reply or row
   - an approved server proposal is applied by the laptop whose file it
     changes, keeping the real text the server only saw redacted
   - a laptop that wakes late with notes makes the day run again; nothing
@@ -19,7 +20,7 @@ every model is a fake.
   - stage A on either side keeps stage-B packets and jobs out
   - a failed run that runs again takes in notes sent since; notes sent while
     the server synthesizes make the run go round again
-  - the server's Gardener never drafts a redaction placeholder into a file
+  - the server never drafts a redaction placeholder into a file
   - reflection chat on the server reads reflections only: DeepSeek when
     `WISEN_CHAT_MODEL` is set, else the owner's subscription (one account)
 
@@ -28,6 +29,7 @@ No network or model needed. Run: python3 -m tests.test_stage_b
 import asyncio
 import json
 import os
+import re
 import tempfile
 from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
@@ -50,10 +52,7 @@ os.environ.pop("GITHUB_TOKEN", None)
 import httpx
 from pydantic_ai import (
     ModelRequest,
-    ModelResponse,
     SystemPromptPart,
-    TextPart,
-    ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
 )
@@ -69,7 +68,6 @@ from wisen.cloud.mailbox import Mailbox
 from wisen.cloud.rem import merge_observations
 from wisen.cloud.server import create_app
 from wisen.connectors import agent_configs, claude_code
-from wisen.gardener import loop
 from wisen.gardener.applier import apply_redacted
 from wisen.gardener.git import Repo, text_diff
 from wisen.packets import (
@@ -201,22 +199,42 @@ async def generate(system_prompt, user_prompt, output_type, model):
         # (secrets, paths and emails among them) in its notes.
         laptop_prompts.append(user_prompt)
         turns = [line.removeprefix("You: ") for line in user_prompt.splitlines() if line.startswith("You: ")]
+        # Each typed turn is a key moment at its real id, so the Observer's own evidence check keeps it.
+        marked = re.findall(r"\[user-turn-id (\w+)\]\nYou: (.*)", user_prompt)
         return DayObservation(
             mood_signals_user=" / ".join(turns), mood_signals_agent="careful", topics_raw=["api"],
-            key_moments=[{"session_source": "claude-code", "turn_id": "t1", "quote": t, "significance": "raw"} for t in turns],
+            key_moments=[{"session_source": "claude-code", "turn_id": i, "quote": t, "significance": "raw"}
+                         for i, t in marked],
             commit_drift="none", friction_observed=["the test command again"],
             yesterday_recs_followed=[], yesterday_recs_ignored=[],
             day_summary="Asked: " + " / ".join(turns))
     raise AssertionError(f"the Synthesizer does not go through _generate: {output_type}")
 
 
+tool_seen: list[str] = []
+
+
+def home_edit(*evidence: dict) -> dict:
+    """The Synthesizer's file proposal against the home file the laptops uploaded."""
+    return {"friction": "Test command guessed", "needs_change": True, "target": "file",
+            "reason": "Agents keep guessing the test command.", "target_file": "home:.claude/CLAUDE.md",
+            "scope_reason": "Every session in every project runs the tests.", "old_text": "- Be brief.\n",
+            "new_text": "- Be brief.\n- Name the test command before running tests.\n", "evidence": list(evidence)}
+
+
 async def synthesize(tools, context, model):
-    # The server's Synthesizer echoes its whole context into the reflection.
+    # The server's Synthesizer echoes its whole context into the reflection, and reads the files and the
+    # past proposals through its tools (what they return is kept, to scan it like a prompt).
     server_prompts.append(context)
+    for name, args in (("list_instruction_files_loaded", {}),
+                       ("read_instruction_file", {"target": "home:.claude/CLAUDE.md"}),
+                       ("list_past_file_proposals", {"limit": 5})):
+        tool_seen.append(await tools.call(name, args))
     return ReflectionDraft(
         date="", aha={"title": "Echoed context", "detail": context, "quote": "a quote", "evidence_turn_id": "t1"},
         frictions=[], core_questions=[], user_mood=MOOD, agent_mood=MOOD, topics=[], alignment_score=0.6,
-        recommendations=[{"target": "claude-md", "action": "Name the test command.", "reason": "Asked twice."}]), {}
+        harness_proposals=[home_edit({"date": DAY_BEFORE, "quote": "which test command?"},
+                                     {"date": DAY, "quote": RAW_A})]), {}
 
 
 agent._generate = generate
@@ -234,37 +252,10 @@ def _text(messages: list) -> str:
     return "\n".join(parts)
 
 
-class Gardener:
-    """The server's Gardener: reads the home file, proposes one change, and
-    finishes once resumed. It keeps what it was sent."""
-
-    def __init__(self):
-        self.seen: list[str] = []
-
-    def model(self) -> FunctionModel:
-        def respond(messages: list, info: AgentInfo) -> ModelResponse:
-            self.seen.append(_text(messages))
-            last = messages[-1].parts[-1]
-            if isinstance(last, ToolReturnPart) and last.tool_name == "propose_change":
-                return ModelResponse(parts=[TextPart("Proposed one change.")])
-            if isinstance(last, ToolReturnPart) and last.tool_name == "read_file":
-                return ModelResponse(parts=[ToolCallPart("propose_change", {
-                    "target": "home:.claude/CLAUDE.md", "old_text": "- Be brief.\n",
-                    "new_text": "- Be brief.\n- Name the test command before running tests.\n",
-                    "rationale": "Agents keep guessing the test command.",
-                    "evidence": [{"date": DAY_BEFORE, "quote": "which test command?"},
-                                 {"date": DAY, "quote": "the test command again"}]}, tool_call_id="c1")])
-            return ModelResponse(parts=[ToolCallPart("list_files", {}, tool_call_id="l1"),
-                                        ToolCallPart("read_file", {"target": "home:.claude/CLAUDE.md"},
-                                                     tool_call_id="r1")])
-        return FunctionModel(respond)
-
-
 def _reflection(day: str) -> dict:
     return {"date": day, "topics": [], "user_mood": MOOD, "core_questions": [],
             "agent_mood": MOOD, "alignment_score": 0.5, "alignment_label": "friction",
-            "frictions": [], "recommendations": [{"target": "claude-md", "action": "Name the test command.",
-                                                  "reason": "which test command?"}],
+            "frictions": [], "harness_proposals": [],
             "yesterday_changes": [],
             "aha": {"title": "Which test command", "detail": "Yesterday: which test command?",
                     "quote": "which test command?", "evidence_turn_id": "t1"},
@@ -321,8 +312,7 @@ def check_merge_and_apply():
 
 async def check_reflection_while_asleep():
     server = Server("asleep")
-    gardener = Gardener()
-    loop.gardener_model = gardener.model
+    tool_seen.clear()
     browser = await server.browser()
     await browser.post("/api/push/subscriptions", json={"subscription": {
         "endpoint": "https://push.example/phone", "keys": {"p256dh": "k", "auth": "a"}}})
@@ -373,23 +363,24 @@ async def check_reflection_while_asleep():
     assert "replay needs the laptop" in drafted[0]["payload"]["eval_summary"]
     assert server.sender.sent[-1] == {"title": "Reflection ready", "body": f"{DAY} · mild-friction · "
                                       f"1 proposal waiting", "url": f"/#day-{DAY}"}, server.sender.sent
-    assert any("<email>" in seen for seen in gardener.seen), "the Gardener did not read the redacted file"
+    listed, text, past = tool_seen[:3]
+    assert "home:.claude/CLAUDE.md" in listed and "<email>" in text, "the Synthesizer did not read the redacted file"
+    assert "The server holds no sessions" in listed and "codex" not in listed.split("\n", 1)[1], listed
+    assert past.startswith("- home:.claude/AGENTS.md"), past      # the laptop's own proposal, uploaded earlier
 
     # The privacy line: nothing that must stay home is in any server-side
     # prompt or row, though what the Observer quoted did cross.
-    for where, text in (("synthesizer prompt", prompt), ("gardener input", "\n".join(gardener.seen)),
+    for where, text in (("synthesizer prompt", prompt), ("synthesizer tool replies", "\n".join(tool_seen)),
                         ("server database", server.db_text())):
         leaked = [m for m in NEVER if m in text]
         assert not leaked, f"in the {where}: {leaked}"
     assert RAW_A in server.db_text()
 
-    # The owner approves; the server resumes its Gardener run.
+    # The owner approves; the laptop that sent the file applies it (below).
     pid = drafted[0]["id"]
     r = await browser.post(f"/api/proposals/{pid}/decision", json={"decision": "approved", "request_id": "web-approve-1"})
     assert r.status_code == 200, r.text
     await server.run_jobs()
-    run_state = server.mailbox.store(USER)._connect().execute("SELECT state FROM gardener_runs").fetchone()[0]
-    assert run_state == "resumed", run_state
 
     async with server.http() as http:
         # Laptop B wakes first and answers the observe job; the proposal is
@@ -493,12 +484,11 @@ async def check_failed_run_takes_late_notes():
 
 async def check_notes_during_run():
     """Laptop G's notes arrive while the server is synthesizing laptop F's:
-    the run goes round again before the Gardener runs and the reflection is
-    published, so the Gardener reads both and one push goes out."""
+    that pass is stale, so it proposes nothing and saves nothing. The run goes
+    round again, and the pass that reads both proposes, saves and is published:
+    one proposal, one push."""
     server = Server("during")
     server_prompts.clear()
-    gardener = Gardener()
-    loop.gardener_model = gardener.model
     browser = await server.browser()
     await browser.post("/api/push/subscriptions", json={"subscription": {
         "endpoint": "https://push.example/phone", "keys": {"p256dh": "k", "auth": "a"}}})
@@ -524,9 +514,10 @@ async def check_notes_during_run():
                     async with CloudClient(creds_g, http) as client:
                         await worker.dream_up(client, store)
         out, run = await synthesize(tools, context, model)
-        # the asks it reflects on, where the Gardener reads them
-        out.recommendations[0].reason = " / ".join(
-            ask for ask in ("rename the billing module", "cache the dashboard query") if ask in context)
+        # the asks it reflects on, where the proposal's reason carries them
+        asks = [ask for ask in ("rename the billing module", "cache the dashboard query") if ask in context]
+        out.harness_proposals[0].reason = " / ".join(asks)
+        out.harness_proposals[0].evidence[1].quote = asks[0]
         return out, run
 
     agent._run_synthesizer = slow
@@ -539,38 +530,34 @@ async def check_notes_during_run():
     assert "rename the billing module" in server_prompts[-1] and "cache the dashboard query" in server_prompts[-1]
     log = next(r for r in (await browser.get("/api/logs")).json() if r["date"] == DAY)
     assert "cache the dashboard query" in log["aha"]["detail"], log
-    assert "cache the dashboard query" in "\n".join(gardener.seen), "the Gardener read F's notes only"
     assert synth.result["proposals"] == 1, synth.result
+    (proposal,) = [p for p in await server.mailbox.inbox(USER) if p.target == "home:.claude/CLAUDE.md"]
+    assert "rename the billing module / cache the dashboard query" in proposal.payload["rationale"], proposal.payload
     assert [s["title"] for s in server.sender.sent].count("Reflection ready") == 1, server.sender.sent
     newest = max(at for _, _, at in server.mailbox.observations(USER, DAY))
     assert (await server.mailbox.store(USER).get_reflection(DAY))["synthesized_at"] == newest
     assert server.mailbox.skip_reason(USER, DAY) is not None
     await browser.aclose()
-    print("✓ stage B: notes sent while the server synthesizes make the run go round again; one Gardener, one push")
+    print("✓ stage B: notes sent while the server synthesizes make the run go round again; one proposal, one push")
 
 
 def check_no_placeholder_written():
-    """The server's Gardener sees files redacted: a draft that would write a
-    placeholder over the real value is refused."""
-    from pydantic_ai import ModelRetry
-
-    from wisen.gardener.agent import Deps, Evidence, _draft
+    """The server sees files redacted: a draft that would write a placeholder over the real value is refused."""
+    from wisen.gardener.drafts import DraftRefused, draft_edit
     from wisen.gardener.targets import SnapshotFiles
 
     shown = redact(HOME_MD + "- Run /srv/app/bin/test before committing.\n")
-    evidence = [Evidence(date=DAY_BEFORE, quote="q"), Evidence(date=DAY, quote="q")]
+    files = SnapshotFiles({"home:.claude/CLAUDE.md": {"text": shown, "base_blob": "a" * 40, "device_id": "d1"}})
 
     def draft(new_text: str, old_text: str = "- Be brief.\n"):
-        deps = Deps(snapshot=SnapshotFiles({"home:.claude/CLAUDE.md": {
-            "text": shown, "base_blob": "a" * 40, "device_id": "d1"}}), reflection_dates={DAY, DAY_BEFORE})
-        return _draft(deps, "c1", "home:.claude/CLAUDE.md", old_text, new_text, "why", evidence)
+        return draft_edit(files, set(), {}, "home:.claude/CLAUDE.md", old_text, new_text, "why", ["q"])
 
     def refused(placeholder: str, new_text: str, old_text: str = "- Be brief.\n") -> None:
         try:
             draft(new_text, old_text)
             raise AssertionError(f"a draft writing {placeholder} was accepted")
-        except ModelRetry as e:
-            assert placeholder in str(e), e
+        except DraftRefused as e:
+            assert e.code == "placeholder" and placeholder in str(e), e
 
     for placeholder in ("<secret>", "<email>", "~/", "…/"):
         refused(placeholder, f"- Be brief.\n- Run {placeholder}test first.\n")
@@ -580,7 +567,7 @@ def check_no_placeholder_written():
     refused("<secret>", "tools", "scripts")
     assert draft("- Be brief.\n- Run the tests first.\n").proposed == shown.replace(
         "- Be brief.\n", "- Be brief.\n- Run the tests first.\n")
-    print("✓ stage B: the server's Gardener never drafts a redaction placeholder into a file")
+    print("✓ stage B: the server never drafts a redaction placeholder into a file")
 
 
 def _jobs(server: Server, kind: str) -> list:
@@ -757,7 +744,6 @@ async def check_multi_account_models():
     refusal."""
     from tests.test_claude_cli import _no_config
     from wisen import llm
-    from wisen.cloud import rem
     from wisen.synthesis import claude_cli
 
     async def chat_turn() -> list[dict]:
@@ -788,7 +774,6 @@ async def check_multi_account_models():
             refused = llm.model_problem()
             assert "must not serve others" in refused and "WISEN_CHAT_MODEL" in refused, refused
             assert (await chat_turn()) == [{"type": "token", "data": refused}]
-            assert (await rem.resume_job(None, None, {"run_id": "x"}))["gardener"] == refused
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as http:
                 health = (await http.get("/health")).json()
             assert health["llm"] == {"accounts": 2, "gardener": "claude-sdk:sonnet",

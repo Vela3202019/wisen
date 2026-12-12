@@ -7,8 +7,6 @@ Run: python3 -m tests.test_claude_sdk
 import asyncio
 import json
 import re
-import tempfile
-from pathlib import Path
 
 from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, ToolUseBlock
 from claude_agent_sdk.types import StreamEvent
@@ -134,29 +132,6 @@ def test_chat_skips_when_the_subscription_is_unusable():
         line = llm.model_problem()
         assert asyncio.run(stream()) == [{"type": "token", "data": line}]
     print("✓ chat: no key and a logged-out CLI answers with the one line")
-
-
-def test_gardener_skips_when_the_subscription_is_unusable():
-    from wisen.gardener import loop
-    from wisen.jobs import JobEngine
-    from wisen.store import SqliteStore
-
-    day, before = "2026-10-19", "2026-10-18"
-    rec = {"target": "claude-md", "action": "note the model switch", "reason": "it repeats"}
-
-    async def garden():
-        store = SqliteStore(Path(tempfile.mkdtemp(prefix="wisen-nosub-")) / "garden.db", "local")
-        for d in (before, day):
-            await store.upsert_reflection({"date": d, "recommendations": [rec], "frictions": []})
-        engine = JobEngine(store, loop.HANDLERS)
-        return await engine.run_until_done((await engine.enqueue("garden", {"date": day})).id)
-
-    with _no_config(), _env(WISEN_MODEL=None, OPENAI_API_KEY=None, WISEN_ROOT_DIR=tempfile.mkdtemp()), \
-            _patched(FakeQuery(), claude_cli._NOT_INSTALLED):
-        job = asyncio.run(garden())
-        assert job.state == "succeeded", job.error
-        assert job.result["needs_key"] and "not installed" in job.result["skipped"], job.result
-    print("✓ gardener: no key and no CLI skips in one line; the day is gardened again later")
 
 
 # ── the tool bridge ───────────────────────────────────────────────────────────

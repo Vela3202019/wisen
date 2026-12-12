@@ -1,5 +1,5 @@
 """
-What the Gardener may change, and where it lives.
+What wisen may change, and where it lives.
 
 A target is `<project alias>:<path relative to the project>`, the form that
 leaves the machine in a proposal packet. Two kinds of project:
@@ -18,10 +18,10 @@ leaves the machine in a proposal packet. Two kinds of project:
 `allowed` is the allow-list. The applier checks it after approval, so it is
 the authority, not the model's instructions.
 
-The Gardener reads and drafts through one of two views of these files:
-`LocalFiles`, the repos on this machine, or `SnapshotFiles`, the text a
-laptop uploaded as config snapshots (the server's Gardener, stage B), which
-it drafts against without any repo.
+The Synthesizer reads and drafts its edits (wisen/gardener/drafts.py) through
+one of two views of these files: `LocalFiles`, the repos on this machine, or
+`SnapshotFiles`, the text a laptop uploaded as config snapshots (the server,
+stage B), which it drafts against without any repo.
 """
 import re
 from dataclasses import dataclass
@@ -41,7 +41,7 @@ FILE_MODES = ("100644", "100755")   # regular files in a git tree; not symlinks 
 
 
 class Refused(Exception):
-    """The target is not one the Gardener may change; nothing was written."""
+    """The target is not one wisen may change; nothing was written."""
 
 
 def allowed(path: str) -> bool:
@@ -158,7 +158,7 @@ def resolve(name: str, repos: dict[str, Path] | None = None) -> Target:
     if not sep or not ALIAS.match(alias):
         raise Refused(f"{name!r} is not <project>:<path>")
     if not allowed(path):
-        raise Refused(f"{path!r} is not a CLAUDE.md, AGENTS.md or skill file; the Gardener may not change it")
+        raise Refused(f"{path!r} is not a CLAUDE.md, AGENTS.md or skill file; wisen may not change it")
     if alias == HOME:
         repo = home_repo()
         live = repo.work_tree / path
@@ -181,7 +181,7 @@ def resolve(name: str, repos: dict[str, Path] | None = None) -> Target:
 
 
 def editable_files(repos: dict[str, Path] | None = None) -> list[str]:
-    """Every existing file the Gardener may change, as targets."""
+    """Every existing file wisen may change, as targets."""
     names = []
     root = config.root()
     for rel in HOME_FILES:
@@ -242,6 +242,10 @@ class LocalFiles:
     def list(self) -> list[str]:
         return editable_files(self.repos)
 
+    def projects(self) -> set[str]:
+        """The aliases of the repos wisen can change files in (`home` is not one of them)."""
+        return set(self.repos if self.repos is not None else project_repos())
+
     def open(self, name: str) -> LocalFile:
         return LocalFile(resolve(name, self.repos))
 
@@ -277,12 +281,16 @@ class SnapshotFiles:
     def list(self) -> list[str]:
         return sorted(self.files)
 
+    def projects(self) -> set[str]:
+        """The aliases of the projects that a laptop uploaded a file of."""
+        return {t.partition(":")[0] for t in self.files} - {HOME}
+
     def open(self, name: str) -> SnapshotFile:
         alias, sep, path = name.partition(":")
         if not sep or not ALIAS.match(alias):
             raise Refused(f"{name!r} is not <project>:<path>")
         if not allowed(path):
-            raise Refused(f"{path!r} is not a CLAUDE.md, AGENTS.md or skill file; the Gardener may not change it")
+            raise Refused(f"{path!r} is not a CLAUDE.md, AGENTS.md or skill file; wisen may not change it")
         if entry := self.files.get(name):
             return SnapshotFile(name, path, entry["text"], entry["base_blob"], entry["device_id"])
         # A new file: in a project a laptop has shown, or in home.

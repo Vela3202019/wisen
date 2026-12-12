@@ -22,8 +22,11 @@ def _texts(draft: ReflectionDraft) -> dict[str, str]:
     for i, q in enumerate(draft.core_questions):
         out[f"core_questions[{i}].question"], out[f"core_questions[{i}].why_now"] = q.question, q.why_now
     out["user_mood.summary"], out["agent_mood.summary"] = draft.user_mood.summary, draft.agent_mood.summary
-    for i, r in enumerate(draft.recommendations):
-        out[f"recommendations[{i}].action"], out[f"recommendations[{i}].reason"] = r.action, r.reason
+    for i, h in enumerate(draft.harness_proposals):
+        out[f"harness_proposals[{i}].reason"] = h.reason
+        for name in ("scope_reason", "change"):
+            if getattr(h, name):
+                out[f"harness_proposals[{i}].{name}"] = getattr(h, name)
     return out
 
 

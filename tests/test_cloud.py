@@ -948,7 +948,7 @@ def _fake_model(prompts: list[str]) -> None:
                           "quote": "a quote", "evidence_turn_id": "t1"},
             frictions=[], core_questions=[],
             user_mood=MOOD, agent_mood=MOOD, topics=[{"topic": "pagination", "weight": 0.8, "is_new": True}],
-            alignment_score=0.8, recommendations=[],
+            alignment_score=0.8, harness_proposals=[],
         ), {}
 
     agent._generate = generate

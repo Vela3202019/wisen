@@ -1,8 +1,9 @@
 """
 Two-stage synthesis pipeline:
   Stage 1 — Observer: reads raw sessions + configs + yesterday's Reflection → DayObservation
-  Stage 2 — Synthesizer: reads DayObservation + DayFacts, past Reflections through tools → Reflection
-            (saved to the local store)
+  Stage 2 — Synthesizer: reads DayObservation + DayFacts, past Reflections and the instruction files
+            through tools → Reflection and file edits (the Reflection is saved to the local store, the
+            edits become proposals: wisen/synthesis/harness.py)
 """
 import asyncio
 import json
@@ -40,6 +41,7 @@ from wisen.synthesis.schema import (
 
 if TYPE_CHECKING:
     from wisen.synthesis import facts
+    from wisen.synthesis.harness import Synthesis
 
 load_dotenv()
 
@@ -156,11 +158,11 @@ def _format_yesterday(doc: dict | None) -> str:
         lines.append("Frictions:")
         for f in frictions:
             lines.append(f"  [{f.get('kind')}, {f.get('status')}] {f.get('title')}")
-    recs = doc.get("recommendations", [])
-    if recs:
-        lines.append("Recommendations given:")
-        for r in recs:
-            lines.append(f"  → [{r.get('target')}] {r.get('action')}")
+    asked = [h for h in doc.get("harness_proposals", []) if h.get("needs_change") and h.get("target") != "file"]
+    if asked:
+        lines.append("Changes proposed to the user:")
+        for h in asked:
+            lines.append(f"  → [{h.get('target')}] {h.get('change')}")
     changes = doc.get("yesterday_changes", [])
     if changes:
         lines.append("Changes from the day before:")
@@ -464,20 +466,30 @@ async def _run_synthesizer(tools, context: str, model: str) -> tuple[ReflectionD
 
 
 async def reflect(
-    observation: DayObservation, day_facts: "facts.DayFacts | None", date: str, model: str, store=None
-) -> Reflection:
-    """Stage 2: Synthesizer. It reads past Reflections through tools in `store`
-    (the local store unless given one). Code checks the evidence of the draft
-    against the key moments, measures its text (the trace holds both), sets the
-    label from the score and copies yesterday_changes from the observation."""
-    from wisen.synthesis import evidence, history_tools, text_shape
+    observation: DayObservation, day_facts: "facts.DayFacts | None", date: str, model: str, store=None, files=None
+) -> "Synthesis":
+    """Stage 2: Synthesizer. It reads past Reflections and the instruction files through tools: past
+    Reflections in `store` (the local store unless given one), files in `files` (this machine's, unless
+    given a view, such as the server's uploaded snapshots). Code checks the evidence of the draft
+    against the key moments, checks the harness proposals (wisen/synthesis/harness.py), measures its
+    text (the trace holds both), sets the label from the score and copies yesterday_changes from the
+    observation. The Reflection comes back with the file edits that passed, which become proposals."""
+    from wisen.gardener.targets import LocalFiles
+    from wisen.synthesis import evidence, harness, history_tools, text_shape
+    from wisen.synthesis.harness import Synthesis
 
     print("  [Stage 2] Synthesizer producing Reflection...")
-    tools = history_tools.HistoryTools(store or get_store(), date)
+    store = store or get_store()
+    files = files if files is not None else LocalFiles()
+    loads = [(s.source, s.project) for s in day_facts.sessions] if day_facts else None
+    tools = history_tools.HistoryTools(store, date, files, loads, set(day_facts.skills) if day_facts else set())
     draft, run = await _run_synthesizer(tools, _build_synthesizer_context(observation, day_facts), model)
     evidence_counts = evidence.keep_verified_reflection(draft, observation.key_moments)
+    checked = await harness.check(draft, observation.key_moments, store, files, date)
+    draft.harness_proposals = checked.kept
     summary = tools.summary()
     path = history_tools.save_trace(date, {"date": date, **run, **summary, "evidence": evidence_counts,
+                                           "harness_proposals": checked.counts,
                                            "text_shape": text_shape.measure(draft)})
     reflection = Reflection(
         **{**draft.model_dump(), "date": date},
@@ -486,12 +498,14 @@ async def reflect(
             [YesterdayChange(change=c, happened=True) for c in observation.yesterday_recs_followed]
             + [YesterdayChange(change=c, happened=False) for c in observation.yesterday_recs_ignored]),
     )
+    h = checked.counts
     print(f"  [Stage 2] Done. Alignment: {reflection.alignment_score:.2f} ({reflection.alignment_label}); "
-          f"{summary['tool_calls']} history tool calls, read {len(summary['days_read'])} days; "
+          f"{summary['tool_calls']} tool calls, read {len(summary['days_read'])} days; "
           f"evidence: dropped {evidence_counts['frictions_dropped']} frictions and "
           f"{evidence_counts['core_questions_dropped']} core questions, removed the evidence of "
-          f"{len(evidence_counts['evidence_removed'])} fields; trace {path}")
-    return reflection
+          f"{len(evidence_counts['evidence_removed'])} fields; harness proposals: {h['considered']} considered, "
+          f"{h['no_change']} no change, kept {h['kept']}, dropped {h['dropped']}; trace {path}")
+    return Synthesis(reflection=reflection, drafts=checked.drafts)
 
 
 async def save_reflection(reflection: Reflection) -> None:
@@ -516,6 +530,7 @@ async def synthesize(result: IngestResult, date: str | None = None) -> Reflectio
     yesterday_doc = await load_yesterday(target_date)
     model = get_model()
     observation = await observe(result, target_date, yesterday_doc, model)
-    reflection = await reflect(observation, facts.day_facts(result, target_date), target_date, model)
+    # The file edits of the harness proposals become proposals in the synthesis job, not here.
+    reflection = (await reflect(observation, facts.day_facts(result, target_date), target_date, model)).reflection
     await save_reflection(reflection)
     return reflection

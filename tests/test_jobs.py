@@ -22,6 +22,8 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+os.environ["WISEN_ROOT_DIR"] = tempfile.mkdtemp()   # the day's metrics read the transcripts here, never the real ~/.claude
+
 from wisen import jobs as jobs_mod
 from wisen import store as store_mod
 from wisen.connectors import claude_code
@@ -73,7 +75,7 @@ MOOD = {"label": "iterating", "summary": "small loops", "quote": "a quote", "evi
 REFLECTION = Reflection(
     date=DATE, aha=None, frictions=[], core_questions=[], yesterday_changes=[], user_mood=MOOD, agent_mood=MOOD,
     topics=[{"topic": "hooks", "weight": 0.8, "is_new": True}],
-    alignment_score=0.7, alignment_label="mild-friction", recommendations=[],
+    alignment_score=0.7, alignment_label="mild-friction", harness_proposals=[],
 )
 
 
@@ -158,7 +160,7 @@ async def check_kill_and_restart(tmp: str):
                                  clock=lambda: datetime.now(UTC) + 2 * LEASE)
     done = await synthesis_job.synthesize_day(DATE)
     assert done.id == job["id"] and len(_rows(store, "SELECT 1 FROM jobs WHERE kind = 'synthesize'")) == 1
-    assert done.state == "succeeded" and done.result == {"date": DATE, "observer_mode": "full"} and done.attempts == 1, done
+    assert done.state == "succeeded" and done.result == {"date": DATE, "observer_mode": "full", "proposals": 0} and done.attempts == 1, done
     # The Observer ran once; the interrupted Synthesizer re-ran; one save, one reflection.
     assert calls.read_text().split() == ["DayObservation", "Reflection", "Reflection", "save"], calls.read_text()
     (doc,) = _rows(store, "SELECT doc FROM reflections")
@@ -175,13 +177,13 @@ async def check_kill_and_restart(tmp: str):
                                          "DayObservation", "Reflection", "save"], calls.read_text()
     assert len(_rows(store, "SELECT 1 FROM jobs WHERE kind = 'synthesize'")) == 1
     assert len(_rows(store, "SELECT 1 FROM reflections")) == 1
-    # The saved day queued its one Gardener run; a re-synthesized day does not queue another.
-    assert [r["request_id"] for r in _rows(store, "SELECT request_id FROM jobs WHERE kind = 'garden'")] == [
-        f"garden:{DATE}"]
+    # No separate Gardener run: the proposals are steps of the synthesis job.
+    assert not _rows(store, "SELECT 1 FROM jobs WHERE kind != 'synthesize'")
     jobs_mod._engine = None
     # Once the job is final its step outputs are dropped; names and times stay.
     outputs = _rows(store, "SELECT name, output FROM job_steps ORDER BY started_at")
-    assert [r["name"] for r in outputs] == ["observe", "save-observation", "synthesize", "save", "garden"], outputs
+    assert [r["name"] for r in outputs] == ["observe", "save-observation", "synthesize", "metrics", "propose",
+                                            "save"], outputs
     assert all(r["output"] is None for r in outputs), [dict(r) for r in outputs]
     print("✓ jobs: SIGKILL between Observer and Synthesizer resumes; Observer not re-run; one save")
 

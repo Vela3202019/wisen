@@ -455,83 +455,6 @@ def test_google_key_is_accepted():
     print("✓ google: GOOGLE_API_KEY alone is a key; with neither set, the line names both")
 
 
-def test_gardener_skips_without_a_key():
-    """The Gardener needs the same key: its job for the day succeeds with one
-    line saying why, so `wisen synthesize` still ends with the reflection."""
-    from wisen.gardener import loop
-    from wisen.jobs import JobEngine
-    from wisen.store import SqliteStore
-
-    day, before = "2026-10-19", "2026-10-18"
-    rec = {"target": "claude-md", "action": "note the model switch", "reason": "it repeats"}
-
-    async def garden():
-        store = SqliteStore(Path(tempfile.mkdtemp(prefix="wisen-nokey-")) / "garden.db", "local")
-        for d in (before, day):
-            await store.upsert_reflection({"date": d, "recommendations": [rec], "frictions": []})
-        engine = JobEngine(store, loop.HANDLERS)
-        return await engine.run_until_done((await engine.enqueue("garden", {"date": day})).id)
-
-    with _env(WISEN_MODEL="openai:gpt-5.6-terra", OPENAI_API_KEY=None,
-              WISEN_ROOT_DIR=tempfile.mkdtemp(prefix="wisen-root-")):
-        job = asyncio.run(garden())
-        assert job.state == "succeeded", job.error
-        assert job.result == {"date": day, "proposals": 0, "skipped": model_problem(), "needs_key": True}
-        assert "OPENAI_API_KEY" in job.result["skipped"]
-    print("✓ gardener: no API key skips the run in one line naming the key; the job succeeds")
-
-
-def test_gardener_runs_again_once_the_key_is_set():
-    """A day skipped only for the missing key is not closed: with the key set,
-    the same day's run proposes."""
-    from wisen import jobs as jobs_mod
-    from wisen.gardener import loop
-    from wisen.gardener.agent import Draft
-    from wisen.jobs import JobEngine
-    from wisen.proposals import Proposals
-    from wisen.store import SqliteStore
-    from wisen.synthesis import job as synthesis_job
-
-    day, before = "2026-10-19", "2026-10-18"
-    rec = {"target": "claude-md", "action": "note the model switch", "reason": "it repeats"}
-    draft = Draft(tool_call_id="call-1", target="wisen:CLAUDE.md", diff="+note it\n", base_blob=None,
-                  rationale="it repeats", evidence=["2026-10-19"], current="a\n", proposed="a\nnote it\n")
-    proposals = []
-
-    async def fake_propose(store, day, snapshot=None):
-        proposals.append(day)
-        return loop.GardenerRun(run_id="run-1", conversation="[]", output=None, drafts=[draft])
-
-    async def no_replay(d):
-        return None
-
-    real_propose, real_replay, real_engine = loop.propose, loop.replay_draft, jobs_mod._engine
-    loop.propose, loop.replay_draft = fake_propose, no_replay
-    try:
-        async def garden():
-            store = SqliteStore(Path(tempfile.mkdtemp(prefix="wisen-rekey-")) / "garden.db", "local")
-            for d in (before, day):
-                await store.upsert_reflection({"date": d, "recommendations": [rec], "frictions": []})
-            jobs_mod._engine = JobEngine(store, loop.HANDLERS)
-            with _env(WISEN_MODEL="openai:gpt-5.6-terra", OPENAI_API_KEY=None):
-                skipped = await synthesis_job.garden_day(day)
-            proposed_without_a_key = list(proposals)
-            with _env(OPENAI_API_KEY="sk-openai-test"):
-                ran = await synthesis_job.garden_day(day)
-            return skipped, proposed_without_a_key, ran, [p.target for p in await Proposals(store).list(states=None)]
-
-        with _env(WISEN_ROOT_DIR=tempfile.mkdtemp(prefix="wisen-root-")):
-            skipped, proposed_without_a_key, ran, targets = asyncio.run(garden())
-        assert skipped.state == "succeeded" and skipped.result["needs_key"], skipped.result
-        assert proposed_without_a_key == []
-        assert ran.id == skipped.id and ran.state == "succeeded", ran.error
-        assert proposals == [day] and ran.result["proposals"] == 1
-        assert targets == ["wisen:CLAUDE.md"]
-    finally:
-        loop.propose, loop.replay_draft, jobs_mod._engine = real_propose, real_replay, real_engine
-    print("✓ gardener: a no-key skip does not close the day; with the key set the same day proposes")
-
-
 if __name__ == "__main__":
     test_parse_clean_json()
     test_parse_json_with_prose_and_fences()
@@ -552,6 +475,4 @@ if __name__ == "__main__":
     test_api_synthesis_needs_an_api_model()
     test_many_accounts_refuse_the_subscription()
     test_google_key_is_accepted()
-    test_gardener_skips_without_a_key()
-    test_gardener_runs_again_once_the_key_is_set()
     print("\nall claude_cli tests passed")

@@ -1,12 +1,17 @@
 """
-The Synthesizer's history tools. The Synthesizer's context holds only today's
-job (the DayObservation and the DayFacts); past days are read through three
-tools over the `reflections` table of the local store.
+The Synthesizer's tools. The Synthesizer's context holds only today's job (the
+DayObservation and the DayFacts). It reads the rest through six tools:
 
-The tools' logic is wisen/reflection_tools.py, shared with the chat agent; what
-each returns and where it comes from is documented there. This file is what only
-the Synthesizer has: the date limit (only days before the day being reflected
-on), the trace, and the two runners.
+  three over past Reflections   list_past_reflections, search_past_reflections,
+                                read_past_reflection (the `reflections` table of
+                                the store; wisen/reflection_tools.py, shared with
+                                the chat agent)
+  three over the harness        list_instruction_files_loaded, read_instruction_file,
+                                list_past_file_proposals (wisen/synthesis/harness_tools.py)
+
+What each tool returns and where it comes from is documented in those two files.
+This file is what only the Synthesizer has: the date limit (only days before the
+day being reflected on), the trace, and the two runners.
 
 The runner is the search Observer's (wisen/synthesis/search_observer.py): the
 Claude Agent SDK loop on the subscription, a pydantic-ai agent on an API model,
@@ -25,7 +30,8 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from wisen import config
-from wisen.reflection_tools import ReflectionTools, tool_specs
+from wisen.reflection_tools import ReflectionTools, ToolError, tool_specs
+from wisen.synthesis import harness_tools
 from wisen.synthesis.claude_cli import synth_model
 from wisen.synthesis.schema import ReflectionDraft
 
@@ -33,7 +39,7 @@ TRACE_DIR = Path("~/.wisen/synthesizer-traces").expanduser()
 MAX_TURNS = 60           # the harness safety stop, not a budget
 SERVER = "wisen_synthesizer"
 _TOOL_PREFIX = f"mcp__{SERVER}__"
-TOOL_SPECS = tool_specs(limited=True)
+TOOL_SPECS = {**tool_specs(limited=True), **harness_tools.tool_specs()}
 
 
 @dataclass
@@ -43,13 +49,24 @@ class Trace:
 
 
 class HistoryTools(ReflectionTools):
-    """The three tools over one store, for the Reflection of `date`: only days
-    before it are readable. Adds the trace."""
+    """The six tools over one store, for the Reflection of `date`: only days
+    before it are readable. `files` is the view of the instruction files, `loads`
+    the (harness, project) pairs of the day's sessions, `skills_used` the skills
+    the day used. Adds the trace."""
 
-    def __init__(self, store, date: str):
+    def __init__(self, store, date: str, files, loads: list[tuple[str, str]] | None, skills_used: set[str]):
         super().__init__(store, before=date)
         self.date = date
+        self.harness = harness_tools.HarnessTools(files, store, loads, skills_used)
         self.trace = Trace()
+
+    async def dispatch(self, name: str, a: dict) -> str:
+        if name not in harness_tools.TOOL_NAMES:
+            return await super().dispatch(name, a)
+        try:
+            return await self.harness.dispatch(name, a)
+        except ToolError as e:
+            return f"error: {e}"
 
     async def call(self, name: str, args: dict) -> str:
         began = time.monotonic()
@@ -63,6 +80,7 @@ class HistoryTools(ReflectionTools):
             "calls": self.trace.calls,
             "tool_calls": len(self.trace.calls),
             "days_read": sorted(self.days_read),
+            "files_read": sorted(self.harness.files_read),
             "wall_s": round(time.monotonic() - self.trace.started, 1),
         }
 
@@ -100,7 +118,7 @@ async def run_sdk(tools: HistoryTools, system: str, context: str) -> tuple[Refle
     options = ClaudeAgentOptions(
         model=synth_model().split(":", 1)[-1].strip(),
         system_prompt=system,
-        tools=[],                        # no built-in tools: only the three
+        tools=[],                        # no built-in tools: only ours
         mcp_servers={SERVER: _mcp_server(tools)},
         strict_mcp_config=True,          # none of the developer's MCP servers
         allowed_tools=[_TOOL_PREFIX + n for n in TOOL_SPECS],

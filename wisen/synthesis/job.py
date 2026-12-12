@@ -1,10 +1,12 @@
 """
-Synthesis as a durable job: one day's ingest + Observer + Synthesizer + save,
+Synthesis as a durable job: one day's ingest + Observer + Synthesizer + proposals + save,
 checkpointed after each stage by the job engine (a day too big for one Observer call has one step per chunk, then a merge step) (wisen/jobs.py). The
 Observer's output is saved to the local store before the Synthesizer runs, so
 a failed Synthesizer still leaves it. If the process dies after the Observer,
-the rerun starts at the Synthesizer. A saved
-day queues that day's Gardener run (wisen/gardener/loop.py).
+the rerun starts at the Synthesizer. The Synthesizer's file edits that passed the checks
+(wisen/synthesis/harness.py) are replayed and recorded as proposals (wisen/gardener/loop.py)
+before the Reflection is saved. The save is the last step, so a day whose proposals failed
+is not "already synthesized" and its rerun resumes at the failed step.
 
 `synthesize_day` is the one entry for a day's run (the CLI, the launchd
 script and the paired server's device job all go through it), and it is where
@@ -13,16 +15,20 @@ day already reflected on is not run again unless a session came in after the
 reflection or the run was explicitly asked for (`force`). The skip is
 returned as a `Skipped`, which each entry point prints or reports.
 """
+import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from wisen import config
+from wisen.gardener import loop
 from wisen.ingestion.pipeline import ingest_all, ingest_sessions
-from wisen.jobs import Job, JobContext, JobEngine, PermanentFailure, get_engine
+from wisen.jobs import Job, JobContext, PermanentFailure, get_engine
 from wisen.llm import get_model
+from wisen.proposals import Proposals
 from wisen.store import get_store
 from wisen.synthesis import agent, facts, search_observer
-from wisen.synthesis.schema import DayObservation, Reflection
+from wisen.synthesis.harness import Synthesis
+from wisen.synthesis.schema import DayObservation
 
 
 @dataclass
@@ -30,24 +36,6 @@ class Skipped:
     """A day the run left alone, and why."""
     date: str
     reason: str
-
-
-def _garden_request_id(date: str) -> str:
-    return f"garden:{date}"
-
-
-def _skipped_for_a_key(job: Job | None) -> bool:
-    """True for a garden job that skipped only because no model was usable
-    (no API key, or the subscription's CLI missing or logged out):
-    that skip says nothing about the day, so the day is gardened again."""
-    return bool(job and job.result and job.result.get("needs_key"))
-
-
-async def _enqueue_garden(engine: JobEngine, date: str) -> Job:
-    request_id = _garden_request_id(date)
-    prior = await engine.by_request_id(request_id)
-    return await engine.enqueue("garden", {"date": date}, request_id=request_id,
-                                rerun=_skipped_for_a_key(prior))
 
 
 async def _save_observation(date: str, observation: DayObservation, mode: str, model: str, chunks: int,
@@ -97,20 +85,23 @@ async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
     await ctx.step(
         "save-observation", lambda: _save_observation(date, observation, observer_mode, model, chunks, day_facts),
         replay_safe=True)
-    reflection = await ctx.step(
+    synthesis = await ctx.step(
         "synthesize", lambda: agent.reflect(observation, day_facts, date, model),
-        replay_safe=True, output=Reflection,
+        replay_safe=True, output=Synthesis,
     )
-    # Replay-safe: the save is an upsert by date.
-    await ctx.step("save", lambda: agent.save_reflection(reflection), replay_safe=True)
-    # The day's Gardener run (its proposals are the day's batch); one per day,
-    # keyed by date, so a re-synthesized day does not propose again unless its
-    # run only skipped for a missing API key or subscription login.
-    async def queue_garden() -> str:
-        return (await _enqueue_garden(ctx.engine, date)).id
-
-    await ctx.step("garden", queue_garden, replay_safe=True)
-    return {"date": date, "observer_mode": observer_mode}
+    store = ctx.engine.store
+    await ctx.step("metrics", lambda: asyncio.to_thread(loop.record_metrics, store, date), replay_safe=True)
+    replays = {}
+    for d in synthesis.drafts:
+        replays[d.target] = await ctx.step(f"replay:{d.target}", lambda d=d: loop.replay_draft(d),
+                                           replay_safe=True, output=dict | None)
+    # Keyed by the file and the change, so a rerun finds the proposals it made.
+    ids = await ctx.step("propose", lambda: asyncio.to_thread(
+        loop.record_proposals, store, Proposals(store, ctx.engine.clock), synthesis.drafts, replays, date),
+        replay_safe=True, output=list[str])
+    # Replay-safe: the save is an upsert by date. Last, so that a day is done only when its proposals are.
+    await ctx.step("save", lambda: agent.save_reflection(synthesis.reflection), replay_safe=True)
+    return {"date": date, "observer_mode": observer_mode, "proposals": len(ids)}
 
 
 async def enqueue_day(date: str) -> Job:
@@ -148,12 +139,4 @@ async def synthesize_day(date: str, force: bool = False) -> Job | Skipped:
         return Skipped(date, reason)
     engine = get_engine()
     job = await enqueue_day(date)
-    return await engine.run_until_done(job.id)
-
-
-async def garden_day(date: str) -> Job:
-    """Run the day's Gardener job (queued by its synthesis) until it is final.
-    A day skipped only for a missing API key or subscription login is run again."""
-    engine = get_engine()
-    job = await _enqueue_garden(engine, date)
     return await engine.run_until_done(job.id)

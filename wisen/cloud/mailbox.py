@@ -15,7 +15,7 @@ laptop that sleeps mid-job just lets its lease expire and the job waits for it.
 Stage B (`stage="b"`, WISEN_CLOUD_STAGE=b; docs/plan/cloud-architecture.md
 §3.2): laptops also upload what the REM side needs, and the server runs it
 (wisen/cloud/rem.py): their Observer's notes per day (observation packets,
-from every laptop) and the current text of the files the Gardener may edit
+from every laptop) and the current text of the files wisen may change
 (config snapshot packets, secret-redacted). The daily schedule then asks the
 laptops for fresh notes (an 'observe' device job) and synthesizes the day here
 once one answers, or after OBSERVE_GRACE from what is already uploaded, so the
@@ -23,8 +23,8 @@ morning reflection is made while every laptop sleeps. Applying an approved
 change stays a laptop's job.
 
 Received packets are mirrored into the tables the laptop's agents read
-(reflections, daily_metrics, proposal_measures), so the Synthesizer, the
-Gardener and chat run here on the same code.
+(reflections, daily_metrics, proposal_measures), so the Synthesizer and
+chat run here on the same code.
 
 Every write is one transaction (lesson 1 in wisen/jobs.py); every row carries
 a user id and no query reads across users.
@@ -165,6 +165,8 @@ MIGRATIONS = [
     # a file that migration 2 above fills afterwards, and the stored result
     # packets the dashboard reads, are converted here. A new body gets a new packet_id.
     lambda conn: _convert_results(conn),
+    # 5: `recommendations` become `harness_proposals`, in the stored reflections and result packets.
+    lambda conn: _convert_results(conn),
 ]
 
 
@@ -244,7 +246,6 @@ class Mailbox:
                 "telegram": self._telegram_job,
                 "schedule-daily": self._schedule_job,
                 "synthesize": self._rem("synthesize_job"),
-                "gardener-resume": self._rem("resume_job"),
             }, clock=self.clock, on_failed=lambda conn, job: self._job_failed(conn, user_id, job))
         return self._engines[user_id]
 
@@ -515,7 +516,7 @@ class Mailbox:
                 if device_id != SERVER:   # the server's own reflection is already saved, as it made it
                     self._mirror(conn, "reflections", user_id, packet.date, {
                         **packet.model_dump(mode="json", exclude=set(ENVELOPE)), "synthesized_at": ts(now)})
-                # The morning briefing carries the day's Gardener batch, which
+                # The morning briefing carries the day's proposals, which
                 # the laptop (or, in stage B, this server) makes first.
                 waiting = self._batch_waiting(conn, user_id, packet.date)
                 body = f"{packet.date} · {packet.alignment_label}" + (
@@ -584,7 +585,7 @@ class Mailbox:
         except (IllegalTransition, ValueError) as e:
             raise Conflict(str(e)) from None
         if packet.measure is not None:
-            # What the server's Gardener reads back (past_proposals).
+            # What the server's Synthesizer reads back (list_past_file_proposals).
             conn.execute(
                 "INSERT INTO proposal_measures (proposal_id, user_id, verdict, reason, result, at) "
                 "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (proposal_id) DO NOTHING",
@@ -668,7 +669,7 @@ class Mailbox:
             )]
 
     def snapshot(self, user_id: str) -> SnapshotFiles:
-        """The files the Gardener may edit, from every laptop's config
+        """The files wisen may change, from every laptop's config
         snapshots: per target, the newest upload of a file that still exists."""
         files: dict[str, dict] = {}
         with closing(self._db._connect()) as conn:
@@ -709,7 +710,7 @@ class Mailbox:
 
     def timeline(self, user_id: str) -> dict:
         """The hill (cloud-architecture §5.4): each day's metrics, oldest
-        first, and a marker per merged Gardener change with its verdict."""
+        first, and a marker per merged proposal with its verdict."""
         days = sorted(self.packets(user_id, "metrics"), key=lambda d: d["date"])
         updates = self.packets(user_id, "proposal_update", 5000)
         verdicts = {u["proposal_id"]: u["measure"]["verdict"] for u in updates if u.get("measure")}
@@ -734,43 +735,21 @@ class Mailbox:
         result = await self.proposals(user_id).decide(
             proposal_id, decision, request_id=request_id, actor=actor, note=note
         )
-        await asyncio.to_thread(self._after_decision, user_id, proposal_id)
         self._notify(user_id)
         return result
 
-    def _after_decision(self, user_id: str, proposal_id: str) -> None:
-        """A proposal the server's Gardener made: once none of its run is left
-        undecided, resume the run here with the decisions (§5.2). Proposals a
-        laptop made resume on that laptop."""
-        store = self.store(user_id)
-        with store.transaction() as conn:
-            row = conn.execute("SELECT json_extract(payload, '$.run_id') AS run_id FROM proposals "
-                               "WHERE user_id = ? AND id = ?", (user_id, proposal_id)).fetchone()
-            run_id = row["run_id"] if row else None
-            if run_id is None or conn.execute(
-                "SELECT 1 FROM proposals WHERE user_id = ? AND state = 'proposed' "
-                "AND json_extract(payload, '$.run_id') = ?", (user_id, run_id)).fetchone():
-                return
-            now = self.clock()
-            insert_job(conn, user_id, "gardener-resume", {"run_id": run_id}, request_id=f"gardener-resume:{run_id}",
-                       run_after=now, max_attempts=3, now=now)
-        self.engine(user_id).wake()
-
     async def _expire_job(self, ctx: JobContext, args: dict) -> dict:
-        result = await expire_proposal_job(ctx, args)
-        if result["expired"]:
-            await asyncio.to_thread(self._after_decision, ctx.engine.store.user_id, args["proposal_id"])
-        return result
+        return await expire_proposal_job(ctx, args)
 
     def drafted_here(self, user_id: str, proposal_ids: list[str]) -> dict[str, dict]:
-        """Of `proposal_ids`, those the server's Gardener drafted, with what
+        """Of `proposal_ids`, those the server's Synthesizer drafted, with what
         the laptop that applies one needs to record it (it has no copy)."""
         if not proposal_ids:
             return {}
         with closing(self._db._connect()) as conn:
             rows = conn.execute(
                 f"SELECT id, target, payload FROM proposals WHERE user_id = ? AND id IN "
-                f"({', '.join('?' * len(proposal_ids))}) AND json_extract(payload, '$.run_id') IS NOT NULL",
+                f"({', '.join('?' * len(proposal_ids))}) AND json_extract(payload, '$.device_id') IS NOT NULL",
                 (user_id, *proposal_ids)).fetchall()
         return {r["id"]: {"target": r["target"], **{k: v for k, v in json.loads(r["payload"]).items() if k in (
             "diff", "rationale", "evidence", "batch", "base_blob", "device_id")}} for r in rows}

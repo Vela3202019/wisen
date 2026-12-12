@@ -7,6 +7,7 @@ import json
 import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import claude_agent_sdk
 from claude_agent_sdk import ResultMessage
@@ -458,7 +459,7 @@ def test_job_result_records_the_mode():
     from wisen.synthesis import job
 
     class Ctx:
-        engine = None
+        engine = SimpleNamespace(store=SimpleNamespace(user_id="local"), clock=lambda: None)
 
         async def step(self, name, fn, **kw):
             return await fn()
@@ -473,26 +474,25 @@ def test_job_result_records_the_mode():
         return "obs"
 
     async def reflect(*a):
-        return "ref"
+        return SimpleNamespace(reflection="ref", drafts=[])
 
     async def save(ref):
         return None
-
-    async def garden(engine, date):
-        return type("J", (), {"id": "g"})()
 
     async def no_save(*a):
         pass
 
     saved = (agent.load_yesterday, job.ingest_all, agent.observe, agent.reflect, agent.save_reflection,
-             job._enqueue_garden, job.get_model, job._save_observation)
+             job.loop.record_metrics, job.loop.record_proposals, job.get_model, job._save_observation)
     job._save_observation = no_save
     agent.load_yesterday, job.ingest_all, agent.observe, agent.reflect = history, ingest, observe, reflect
-    agent.save_reflection, job._enqueue_garden, job.get_model = save, garden, lambda: "m"
+    agent.save_reflection, job.get_model = save, lambda: "m"
+    job.loop.record_metrics, job.loop.record_proposals = (lambda *a: 0), (lambda *a, **k: [])
     try:
         with _no_config():
             with _env(WISEN_OBSERVER_MODE=None):
-                assert asyncio.run(job.run_synthesis_job(Ctx(), {"date": DATE})) == {"date": DATE, "observer_mode": "full"}
+                assert asyncio.run(job.run_synthesis_job(Ctx(), {"date": DATE})) == {
+                    "date": DATE, "observer_mode": "full", "proposals": 0}
             with _env(WISEN_OBSERVER_MODE="search"):
                 assert asyncio.run(job.run_synthesis_job(Ctx(), {"date": DATE}))["observer_mode"] == "search"
             with _env(WISEN_OBSERVER_MODE="bogus"):
@@ -504,7 +504,7 @@ def test_job_result_records_the_mode():
                     raise AssertionError
     finally:
         (agent.load_yesterday, job.ingest_all, agent.observe, agent.reflect, agent.save_reflection,
-         job._enqueue_garden, job.get_model, job._save_observation) = saved
+         job.loop.record_metrics, job.loop.record_proposals, job.get_model, job._save_observation) = saved
     print("✓ job: the result says which mode ran; a bad mode fails at once")
 
 

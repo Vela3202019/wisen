@@ -8,6 +8,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 from tests.test_observer_chunks import DATE, _fixed, _obs, _session, _small_budget
 from wisen.evals import calibration
@@ -36,10 +37,9 @@ def _env(**kw):
 
 
 class _Ctx:
-    engine = None
-
-    def __init__(self):
+    def __init__(self, store=None):
         self.steps = []
+        self.engine = SimpleNamespace(store=store or SimpleNamespace(user_id="local"), clock=lambda: None)
 
     async def step(self, name, fn, *, replay_safe, output=None):
         self.steps.append(name)
@@ -65,23 +65,22 @@ def _run_job(result, store, mode="full", synth_fails=False, trace_dir=None):
     async def reflect(*a):
         if synth_fails:
             raise RuntimeError("synthesizer down")
-        return "reflection"
+        return SimpleNamespace(reflection="reflection", drafts=[])
 
     async def save(reflection):
         return None
 
-    async def garden(engine, date):
-        return type("J", (), {"id": "g"})()
-
+    # The proposal steps are tested in tests/test_harness_proposals.py.
     patches = [(job, "ingest_all", ingest), (job, "get_model", lambda: "m"), (job, "get_store", lambda: store),
-               (job, "_enqueue_garden", garden), (agent, "load_yesterday", history), (agent, "_generate", fake_generate),
+               (job.loop, "record_metrics", lambda *a: 0), (job.loop, "record_proposals", lambda *a, **k: []),
+               (agent, "load_yesterday", history), (agent, "_generate", fake_generate),
                (agent, "reflect", reflect), (agent, "save_reflection", save),
                (search_observer, "observe", fake_search_observe)]
     patches.append((search_observer, "TRACE_DIR", trace_dir or Path(tempfile.mkdtemp())))
     saved = [(o, n, getattr(o, n)) for o, n, _ in patches]
     for o, n, v in patches:
         setattr(o, n, v)
-    ctx = _Ctx()
+    ctx = _Ctx(store)
     try:
         with _env(WISEN_OBSERVER_MODE=mode, WISEN_SYNTH_MODEL="claude-cli:sonnet"):
             try:
