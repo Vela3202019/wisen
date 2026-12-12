@@ -157,10 +157,9 @@ def reflection(date: str) -> dict:
                              "evidence": "how do I run the tests?"}],
         "recommendations": [{"target": "claude-md", "action": "Say how to run the tests",
                              "reason": "agents asked three times"}],
-        "mind_map_nodes": [], "mind_map_edges": [], "your_mood": mood, "agent_mood": mood,
-        "your_question": {"question": "why?", "evidence": "q"}, "agent_question": {"question": "why?", "evidence": "q"},
-        "config_diffs": [], "friction_deltas": [], "model_usage": [], "acted_on_recommendations": [],
-        "seven_day_pattern": [], "synthesis_context": "a day",
+        "mind_map_nodes": [], "your_mood": mood, "agent_mood": mood,
+        "your_question": {"question": "why?", "evidence": "q"},
+        "friction_deltas": [], "acted_on_recommendations": [], "synthesis_context": "a day",
     }
 
 

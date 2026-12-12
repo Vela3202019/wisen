@@ -14,7 +14,6 @@ SAMPLE_REFLECTION = {
         {"topic": "code comments", "weight": 0.6, "is_new": True},
         {"topic": "flaky tests", "weight": 0.4, "is_new": False},
     ],
-    "mind_map_edges": [["billing API", "flaky tests"]],
     "your_mood": {
         "label": "iterating",
         "summary": "Steady progress on the billing API, slowed by the same correction "
@@ -29,10 +28,6 @@ SAMPLE_REFLECTION = {
         "label": "confident",
         "summary": "Fast and willing, but it forgets corrections between sessions.",
         "evidence": "Added a summary comment to 6 of the 9 functions it wrote.",
-    },
-    "agent_question": {
-        "question": "Which comment style does this repo want?",
-        "evidence": "CLAUDE.md says nothing about comments.",
     },
     "insight": "You corrected the same habit four times this week. Each correction "
                "lasted one session, because none of them reached CLAUDE.md.",
@@ -51,14 +46,10 @@ SAMPLE_REFLECTION = {
         "action": "Add one line to the repo's CLAUDE.md: no summary comments above functions.",
         "reason": "A rule in CLAUDE.md reaches every session; a correction in chat reaches one.",
     }],
-    "config_diffs": [],
     "friction_deltas": [{"description": "summary comments", "status": "persisting",
                          "days_persisting": 3}],
-    "model_usage": [{"source": "claude-code", "model": "claude-sonnet", "session_count": 4},
-                    {"source": "codex", "model": "gpt-5-codex", "session_count": 1}],
     "acted_on_recommendations": [],
     "ignored_recommendations": [],
-    "seven_day_pattern": [],
     "synthesis_context": "A productive day on the billing API, with one habit you keep fixing by hand.",
 }
 
@@ -88,14 +79,12 @@ def _wrap(text: str, indent: str = "    ") -> str:
 def render() -> str:
     r = Reflection.model_validate(SAMPLE_REFLECTION)
     p = SAMPLE_PROPOSAL
-    sessions = sum(m.session_count for m in r.model_usage)
-    sources = ", ".join(m.source for m in r.model_usage)
     friction = r.friction_points[0]
     rec = r.recommendations[0]
     lines = [
         "wisen demo: a sample day. No model calls, nothing read from your machine.",
         "",
-        f"1. The reflection  ({r.date}, {sessions} sessions from {sources}; `wisen synthesize`)",
+        f"1. The reflection  ({r.date}; `wisen synthesize`)",
         "",
         f"  You     {r.your_mood.label}",
         _wrap(r.your_mood.summary),

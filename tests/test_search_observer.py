@@ -464,7 +464,7 @@ def test_job_result_records_the_mode():
             return await fn()
 
     async def history(date):
-        return None, []
+        return None
 
     async def ingest(date):
         return IngestResult()
@@ -484,10 +484,10 @@ def test_job_result_records_the_mode():
     async def no_save(*a):
         pass
 
-    saved = (agent.load_history, job.ingest_all, agent.observe, agent.reflect, agent.save_reflection,
+    saved = (agent.load_yesterday, job.ingest_all, agent.observe, agent.reflect, agent.save_reflection,
              job._enqueue_garden, job.get_model, job._save_observation)
     job._save_observation = no_save
-    agent.load_history, job.ingest_all, agent.observe, agent.reflect = history, ingest, observe, reflect
+    agent.load_yesterday, job.ingest_all, agent.observe, agent.reflect = history, ingest, observe, reflect
     agent.save_reflection, job._enqueue_garden, job.get_model = save, garden, lambda: "m"
     try:
         with _no_config():
@@ -503,7 +503,7 @@ def test_job_result_records_the_mode():
                 else:
                     raise AssertionError
     finally:
-        (agent.load_history, job.ingest_all, agent.observe, agent.reflect, agent.save_reflection,
+        (agent.load_yesterday, job.ingest_all, agent.observe, agent.reflect, agent.save_reflection,
          job._enqueue_garden, job.get_model, job._save_observation) = saved
     print("✓ job: the result says which mode ran; a bad mode fails at once")
 

@@ -84,9 +84,9 @@ from wisen.packets import (
 )
 from wisen.proposals import Proposals
 from wisen.store import SqliteStore, get_store
-from wisen.synthesis import agent, search_observer
+from wisen.synthesis import agent, history_tools, search_observer
 from wisen.synthesis import job as synthesis_job
-from wisen.synthesis.schema import DayObservation, Reflection
+from wisen.synthesis.schema import DayObservation, ReflectionDraft
 from wisen.usage import ClaudeThrottled
 
 # The worker collects subscription usage from the Keychain, the network and
@@ -940,15 +940,20 @@ def _fake_model(prompts: list[str]) -> None:
                 yesterday_recs_followed=[], yesterday_recs_ignored=[],
                 day_summary=user_prompt,
             )
-        return Reflection(
-            date="", mind_map_nodes=[{"topic": "pagination", "weight": 0.8, "is_new": True}], mind_map_edges=[],
-            your_mood=MOOD, your_question=QUESTION, agent_mood=MOOD, agent_question=QUESTION,
+        raise AssertionError(f"the Synthesizer does not go through _generate: {output_type}")
+
+    async def synthesize(tools, context, model):
+        prompts.append(context)
+        return ReflectionDraft(
+            date="", mind_map_nodes=[{"topic": "pagination", "weight": 0.8, "is_new": True}],
+            your_mood=MOOD, your_question=QUESTION, agent_mood=MOOD,
             alignment_score=0.8, alignment_label="aligned", friction_points=[], recommendations=[],
-            config_diffs=[], friction_deltas=[], model_usage=[], acted_on_recommendations=[],
-            seven_day_pattern=[], synthesis_context="A calm day of API work.",
-        )
+            friction_deltas=[], synthesis_context="A calm day of API work.",
+        ), {}
 
     agent._generate = generate
+    agent._run_synthesizer = synthesize
+    history_tools.TRACE_DIR = Path(tempfile.mkdtemp())   # never the real ~/.wisen
     synthesis_job.get_model = lambda: "test:model"
 
 

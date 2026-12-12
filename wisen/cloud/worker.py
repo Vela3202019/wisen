@@ -371,7 +371,7 @@ async def observe_day(client: CloudClient, store: SqliteStore, day: str, force: 
     # before trying a day again, so a server that refuses or cannot be reached
     # does not cost a model call every pass.
     await asyncio.to_thread(_set, store, f"observed_at:{day}", ts(datetime.now(UTC)))
-    yesterday, _ = await agent.load_history(day)
+    yesterday = await agent.load_yesterday(day)
     observation = await agent.observe(await ingest_all(day), day, yesterday, get_model())
     # The verification numbers read transcripts, so they are counted here too.
     await asyncio.to_thread(record_metrics, store, day)

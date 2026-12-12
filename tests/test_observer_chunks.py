@@ -209,7 +209,7 @@ def _run_job(result, mode="full"):
         return result
 
     async def history(date):
-        return None, []
+        return None
 
     async def fake_generate(system, user, output_type, model):
         calls.append(output_type.__name__)
@@ -225,12 +225,12 @@ def _run_job(result, mode="full"):
         return _obs(topics_raw=["searched"])
 
     from wisen.synthesis import search_observer
-    saved = (job.ingest_all, agent.load_history, agent._generate, job.get_model, agent._build_synthesizer_context)
+    saved = (job.ingest_all, agent.load_yesterday, agent._generate, job.get_model, agent._build_synthesizer_context)
     saved_search, saved_mode = search_observer.observe, os.environ.get("WISEN_OBSERVER_MODE")
     search_observer.observe = fake_search_observe
     saved_save, job._save_observation = job._save_observation, no_save  # never touch the real store
     os.environ["WISEN_OBSERVER_MODE"] = mode
-    job.ingest_all, agent.load_history, agent._generate, job.get_model = ingest, history, fake_generate, lambda: "m"
+    job.ingest_all, agent.load_yesterday, agent._generate, job.get_model = ingest, history, fake_generate, lambda: "m"
 
     class Stop(Exception):
         pass
@@ -246,7 +246,7 @@ def _run_job(result, mode="full"):
         except Stop:
             pass
     finally:
-        job.ingest_all, agent.load_history, agent._generate, job.get_model, _ = saved
+        job.ingest_all, agent.load_yesterday, agent._generate, job.get_model, _ = saved
         agent.reflect = real_reflect
         search_observer.observe = saved_search
         job._save_observation = saved_save

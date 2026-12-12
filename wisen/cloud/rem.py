@@ -54,12 +54,6 @@ def merge_observations(notes: list[tuple[str, dict]]) -> DayObservation:
     return DayObservation.model_validate(merged)
 
 
-async def _history(store: SqliteStore, day: str) -> tuple[dict | None, list[dict]]:
-    """Yesterday's reflection and the past 7 days, from the server's own record."""
-    past = await store.list_reflections(limit=7, before=day)
-    return (past[0] if past else None), past
-
-
 async def synthesize_job(mailbox, ctx: JobContext, args: dict) -> dict:
     store, day = ctx.engine.store, args["date"]
     user = store.user_id
@@ -100,9 +94,9 @@ async def _settle(mailbox, ctx: JobContext, day: str, key: str | None) -> str:
 async def _save(ctx: JobContext, day: str, notes: list[tuple[str, dict, str]], key: str) -> None:
     store = ctx.engine.store
     observation = merge_observations([(device, note) for device, note, _ in notes])
-    yesterday, past = await _history(store, day)
+    # The server has the notes, not the transcripts: no day facts. It reads its own record of past days.
     reflection = await ctx.step(f"synthesize:{key}",
-                                lambda: agent.reflect(observation, yesterday, past, day, get_model()),
+                                lambda: agent.reflect(observation, None, day, get_model(), store),
                                 replay_safe=True, output=Reflection)
     # Stamped with the newest note it reflects on, which `skip_reason` compares with.
     await ctx.step(f"save:{key}", lambda: store.upsert_reflection(

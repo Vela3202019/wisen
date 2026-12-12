@@ -40,6 +40,7 @@ MARKERS = [
     "CANARY_DAY_SUMMARY",
     "CANARY_RAW_METADATA",
     "CANARY_NESTED_EXTRA",
+    "CANARY_REMOVED_FIELD",
 ]
 
 
@@ -49,23 +50,18 @@ def _reflection() -> dict:
     return {
         "date": "2026-10-17",
         "mind_map_nodes": [{"topic": "hooks", "weight": 0.8, "is_new": True}],
-        "mind_map_edges": [["hooks", "settings"]],
         "your_mood": mood,
         "your_question": question,
         "agent_mood": {**mood, "label": "confident"},
-        "agent_question": question,
         "insight": "One hook ran from two settings files.",
         "tldr": ["🔁 Hook ran twice"],
         "alignment_score": 0.7,
         "alignment_label": "mild-friction",
         "friction_points": [{"type": "config-conflict", "description": "Two hooks.", "evidence": QUOTE}],
         "recommendations": [{"target": "claude-md", "action": "Remove one hook.", "reason": "Duplicate."}],
-        "config_diffs": [{"file": "~/.claude/settings.json", "change_type": "modified", "summary": "Added a hook."}],
         "friction_deltas": [{"description": "Two hooks.", "status": "new", "days_persisting": 0}],
-        "model_usage": [{"source": "claude-code", "model": "claude-sonnet-4-6", "session_count": 3}],
         "acted_on_recommendations": [],
         "ignored_recommendations": [],
-        "seven_day_pattern": [{"date": "2026-10-16", "alignment_score": 0.6, "alignment_label": "friction"}],
         "synthesis_context": "The hook ran twice because two files registered it.",
     }
 
@@ -82,6 +78,12 @@ def _poisoned_doc() -> dict:
     }
     doc["key_moments"] = [{"session_source": "codex", "turn_id": "t1", "quote": "CANARY_KEY_MOMENT_QUOTE", "significance": "x"}]
     doc["your_mood"]["raw_prompt"] = "CANARY_NESTED_EXTRA"
+    # An old stored Reflection still holds the fields the Synthesizer no longer writes.
+    doc["mind_map_edges"] = [["CANARY_REMOVED_FIELD", "x"]]
+    doc["agent_question"] = {"question": "CANARY_REMOVED_FIELD", "evidence": "x"}
+    doc["config_diffs"] = [{"file": "CANARY_REMOVED_FIELD", "change_type": "modified", "summary": "x"}]
+    doc["model_usage"] = [{"source": "CANARY_REMOVED_FIELD", "model": "x", "session_count": 1}]
+    doc["seven_day_pattern"] = [{"date": "CANARY_REMOVED_FIELD", "alignment_score": 0.5, "alignment_label": "friction"}]
     return doc
 
 
@@ -127,7 +129,7 @@ def _sensitive_doc() -> dict:
     doc = _reflection()
     doc["insight"] = f"Set ANTHROPIC_API_KEY={FAKE_KEY} before running {ABS_PATH}; ask {EMAIL}."
     doc["friction_points"][0]["evidence"] = f"why is {FAKE_KEY} rejected?"
-    doc["config_diffs"][0]["file"] = "/Users/alice/.claude/settings.json"
+    doc["recommendations"][0]["action"] = "Edit /Users/alice/.claude/settings.json"
     return doc
 
 
@@ -138,7 +140,7 @@ def test_sensitive_values_never_leave():
     data = json.loads(out)
     assert "<secret>" in data["insight"] and "<email>" in data["insight"]
     assert "~/clients/acme/secret_plan.py" in data["insight"]
-    assert data["config_diffs"][0]["file"] == "~/.claude/settings.json"
+    assert data["recommendations"][0]["action"] == "Edit ~/.claude/settings.json"
     print("✓ egress: fake API key, absolute paths and email are scrubbed")
 
 
