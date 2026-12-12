@@ -63,6 +63,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from wisen import config
+from wisen.connectors.project import repo_name
 from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
@@ -307,7 +308,7 @@ def _parse_session_file(path: Path, project_dir: Path) -> NormalizedSession | No
         session_id=f"pi:{cwd}:{session_id}",
         source="pi",
         project_path=cwd,
-        project_name=Path(cwd).name,
+        project_name=repo_name(cwd),
         date=turns[0].timestamp.date().isoformat(),
         started_at=turns[0].timestamp,
         ended_at=turns[-1].timestamp,

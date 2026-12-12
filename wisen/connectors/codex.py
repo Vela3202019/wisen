@@ -41,6 +41,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from wisen import config
+from wisen.connectors.project import repo_name
 from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
@@ -82,7 +83,7 @@ def _parse_session_file(path: Path) -> list[NormalizedSession]:
     )
     session_id = meta.get("id", path.stem)
     cwd = meta.get("cwd", "")
-    project_name = Path(cwd).name if cwd else path.stem
+    project_name = repo_name(cwd) if cwd else path.stem
 
     turns: list[Turn] = []
 

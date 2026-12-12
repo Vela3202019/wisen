@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Literal
 
 from wisen import config
+from wisen.connectors.project import repo_name
 
 SourceName = Literal["claude-code", "codex", "gemini-cli", "cursor", "opencode"]
 
@@ -165,15 +166,11 @@ def _parse_claude_code_file(path: Path, compiled: re.Pattern) -> list[SearchMatc
     for e in events:
         by_session.setdefault(e.get("sessionId", "default"), []).append(e)
 
-    # Derive project name from the path: .claude/projects/<encoded-dir>/<session>.jsonl
-    try:
-        project_name = "/" + path.parent.name.lstrip("-").replace("-", "/")
-        project_name = Path(project_name).name
-    except (OSError, ValueError):
-        project_name = path.stem
-
     results = []
     for session_events in by_session.values():
+        # The folder name is lossy; events carry the real cwd.
+        cwd = next((e["cwd"] for e in session_events if e.get("cwd")), None)
+        project_name = repo_name(cwd) if cwd else Path("/" + path.parent.name.lstrip("-").replace("-", "/")).name
         turns = []
         for e in session_events:
             if e.get("type") in _CLAUDE_SKIP_TYPES:
@@ -243,7 +240,7 @@ def _parse_codex_file(path: Path, compiled: re.Pattern) -> list[SearchMatch]:
             seen_user_prefixes.add(key)
             turns.append({"role": "user", "content": text, "timestamp": ts})
 
-    project_name = Path(cwd).name if cwd else path.stem
+    project_name = repo_name(cwd) if cwd else path.stem
     return _match_turns(turns, compiled, "codex", path, project_name)
 
 

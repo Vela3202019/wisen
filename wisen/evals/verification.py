@@ -23,6 +23,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from wisen import config
+from wisen.connectors.project import repo_root
 from wisen.evals.metrics import friction_half_life
 from wisen.evals.miner import SessionScan, scan_all
 from wisen.gardener.git import GitError, Repo
@@ -77,12 +78,8 @@ class _RepoHistory:
 
 def _toplevel(path: str, cache: dict) -> str | None:
     if path not in cache:
-        cache[path] = None
-        if Path(path).is_dir():
-            try:
-                cache[path] = Repo(work_tree=Path(path)).out("rev-parse", "--show-toplevel") or None
-            except GitError:
-                pass
+        root = repo_root(path)   # a worktree resolves to its main repo
+        cache[path] = str(root) if root else None
     return cache[path]
 
 
