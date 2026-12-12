@@ -148,7 +148,7 @@ async def check_kill_and_restart(tmp: str):
                                  clock=lambda: datetime.now(UTC) + 2 * LEASE)
     done = await synthesis_job.synthesize_day(DATE)
     assert done.id == job["id"] and len(_rows(store, "SELECT 1 FROM jobs WHERE kind = 'synthesize'")) == 1
-    assert done.state == "succeeded" and done.result == {"date": DATE} and done.attempts == 1, done
+    assert done.state == "succeeded" and done.result == {"date": DATE, "observer_mode": "full"} and done.attempts == 1, done
     # The Observer ran once; the interrupted Synthesizer re-ran; one save, one reflection.
     assert calls.read_text().split() == ["DayObservation", "Reflection", "Reflection", "save"], calls.read_text()
     (doc,) = _rows(store, "SELECT doc FROM reflections")

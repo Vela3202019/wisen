@@ -48,6 +48,19 @@ def root() -> Path:
     return Path(get("paths", "root_dir", "WISEN_ROOT_DIR", "~")).expanduser()
 
 
+OBSERVER_MODES = ("full", "search")
+
+
+def observer_mode() -> str:
+    """How the Observer reads the day: `full` puts the sessions in the context
+    window, `search` lets the agent explore them through tools
+    (wisen/synthesis/search_observer.py)."""
+    mode = get("model", "observer_mode", "WISEN_OBSERVER_MODE", "full").lower()
+    if mode not in OBSERVER_MODES:
+        raise ValueError(f"observer_mode is {mode!r}; use one of {', '.join(OBSERVER_MODES)}")
+    return mode
+
+
 def cli_cwd() -> Path:
     """Where wisen runs its own `claude -p` calls (synthesis on a Claude
     subscription). Claude Code records every run under its working directory,

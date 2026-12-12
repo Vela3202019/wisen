@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel
 from pydantic_ai import Agent
 
+from wisen import config
 from wisen.connectors.agent_configs import AgentConfig
 from wisen.ingestion.normalizer import (
     HARNESS_RE,
@@ -362,6 +363,9 @@ async def _generate(
 
 async def observe(result: IngestResult, date: str, yesterday_doc: dict | None, model: str) -> DayObservation:
     """Stage 1: Observer."""
+    if config.observer_mode() == "search":
+        from wisen.synthesis import search_observer
+        return await search_observer.observe(result, date, yesterday_doc, model)
     counts = result.summary()["by_source"]
     found = ", ".join(f"{n} {source}" for source, n in sorted(counts.items())) or "no sessions"
     print(f"  [Stage 1] Observer reading {found}, {len(result.configs)} config files "
