@@ -1,7 +1,7 @@
 """
 Reads Codex (OpenAI) sessions from ~/.codex/.
 Session files live in:
-  ~/.codex/sessions/           — active sessions (JSONL)
+  ~/.codex/sessions/           — active sessions (JSONL), in YYYY/MM/DD/ folders
   ~/.codex/archived_sessions/  — completed sessions (JSONL)
 
 Each JSONL line: { timestamp, type, payload }
@@ -175,7 +175,7 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
         subdir = _CODEX_DIR / subdir_name
         if not subdir.exists():
             continue
-        for jsonl_file in subdir.glob("*.jsonl"):
+        for jsonl_file in subdir.rglob("*.jsonl"):
             for session in _parse_session_file(jsonl_file):
                 if date and session.date != date:
                     continue
