@@ -25,6 +25,29 @@ All notable changes to wisen are recorded here. The format follows
 
 ### Changed
 
+- The Reflection has fewer fields, each with one question: `aha` (the positive
+  moment, empty when there was none), `frictions` (new, recurring or resolved,
+  with the recurring days), `core_questions` (at most two, tracked across days),
+  `yesterday_changes`, `user_mood`, `agent_mood`, `topics` and `recommendations`.
+  `tldr`, `synthesis_context`, `insight`, `your_question`, `friction_points`,
+  `friction_deltas`, `acted_on_recommendations`, `ignored_recommendations`,
+  `mind_map_nodes` and `your_mood` are gone. The model gives `alignment_score`
+  only; code sets `alignment_label` from fixed bands (0.85, 0.60 and 0.35).
+- Every evidence field (the aha, each friction, each core question, both moods)
+  has a `quote` and an `evidence_turn_id`. Code checks that the id is one of the
+  day's key moments and that the quote is in it. A friction or core question that
+  fails is dropped; the aha and the moods keep their text and lose the evidence.
+  The counts go in the Synthesizer trace.
+- Stored Reflections, and the result packets of a wisen server, are converted once
+  to the new shape when the database opens (`wisen/synthesis/legacy.py`). Evidence
+  ids are left empty for old days. A server that receives result packets from a
+  laptop on an older version rejects them until the laptop updates.
+- The Synthesizer prompt is written in simple English: per-field guidance moved
+  into the field descriptions, the writing rules appear once, and the REM and
+  neuroscience text is gone. The Observer prompt asks for aha moments.
+- The dashboard header shows the titles of the aha, the top friction and the top
+  recommendation; the briefing is gone. The chat agent no longer gets a
+  `synthesis_context` and reads the reflection through its tools.
 - The Synthesizer reads past Reflections through three tools (`list_past_reflections`,
   `search_past_reflections`, `read_past_reflection`) instead of a history block in
   its prompt, and each run saves a trace of its tool calls under

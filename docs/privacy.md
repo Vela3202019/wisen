@@ -49,7 +49,7 @@ bound for a server goes through one egress gate (`wisen/egress.py`) as a typed
 packet (`wisen/packets.py`). The gate rejects any packet type or field that is
 not on the schema, masks secrets (API keys, tokens, private keys), replaces
 email addresses and absolute paths, and caps every text field (quotes at 500
-characters, briefings at 4,000).
+characters, summaries at 1,000).
 
 - A paired wisen server receives what `wisen worker` sends: one result
   packet per reflection, cut down to the result fields; Gardener proposals

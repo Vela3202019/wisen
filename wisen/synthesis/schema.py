@@ -11,35 +11,108 @@ from pydantic import (
 
 from wisen.redact import redact
 
-# ── Sub-models ────────────────────────────────────────────────────────────────
+# ── Reflection fields ─────────────────────────────────────────────────────────
+# Each field answers one question. The guidance for a field is its description:
+# it travels with the structured output, so the prompt holds only the rules that
+# span fields (wisen/synthesis/prompt.py). Descriptions are simple English.
+#
+# Every evidence field has a `quote` and an `evidence_turn_id`. Code checks both
+# against the day's key moments (wisen/synthesis/evidence.py).
 
-class MindMapNode(BaseModel):
-    topic: str
-    weight: float = Field(ge=0.0, le=1.0)
-    is_new: bool
+_QUOTE = "Words copied from one key moment of the day. Use … to skip text."
+_TURN = "The turn_id of that key moment."
+_DATE = r"^\d{4}-\d{2}-\d{2}$"
+
+# The score bands. The model gives the score only. Code sets the label from the
+# bands, so the two cannot disagree. A band holds its lower bound.
+BANDS = [
+    (0.85, "aligned", "Corrections are rare and small. The work shipped matches what the sessions were about."),
+    (0.60, "mild-friction", "There are some corrections. Each one is fixed in a turn or two."),
+    (0.35, "friction", "The same thing is corrected again and again, or a friction recurs."),
+    (0.0, "misaligned", "The agents worked against the intent of the user for most of the day. Work was redone or dropped."),
+]
+AlignmentLabel = Literal["aligned", "mild-friction", "friction", "misaligned"]
+
+
+def label_for_score(score: float) -> str:
+    return next(label for low, label, _ in BANDS if score >= low)
+
+
+def _score_description() -> str:
+    bands = " ".join(
+        f"{label} is {low} to {high}: {what}"
+        for (low, label, what), high in zip(BANDS, [1.0] + [b[0] for b in BANDS])
+    )
+    return (
+        "The share of the effort of the user that moved their own work forward. "
+        "Correcting, redirecting and explaining again are not part of that share. 1.0 means the agents did what the user meant the first time. "
+        "0.0 means all the effort went into corrections. Judge the day, do not average. "
+        "Read the DayFacts: corrections, interruptions and rejections for each typed turn, and commits against sessions. "
+        "A long day with many clean turns and three rejections can still be aligned. "
+        "Give the score only. Code sets the label. " + bands
+    )
+
+
+class Aha(BaseModel):
+    title: str = Field(description="What the user learned or found, in 8 words or fewer.")
+    detail: str = Field(description="One or two sentences. Say why the moment was good. Write to the user.")
+    quote: str = Field(description=_QUOTE)
+    evidence_turn_id: str = Field(description=_TURN)
 
 
 class MoodSignal(BaseModel):
     label: Literal[
         "deep-focus", "exploratory", "frustrated", "iterating",
         "uncertain", "confident", "stuck", "flowing"
-    ]
-    summary: str
-    evidence: str
+    ] = Field(description="The mood that was strongest in the day, not the average mood.")
+    summary: str = Field(description="One or two sentences. Say what showed this mood.")
+    quote: str = Field(description=_QUOTE)
+    evidence_turn_id: str = Field(description=_TURN)
 
 
-class ImplicitQuestion(BaseModel):
-    question: str
-    evidence: str
-
-
-class FrictionPoint(BaseModel):
-    type: Literal[
+class Friction(BaseModel):
+    kind: Literal[
         "config-conflict", "missing-skill", "wrong-domain",
         "unclear-prompt", "agent-uncertainty"
-    ]
-    description: str
-    evidence: str
+    ] = Field(description=(
+        "config-conflict: an instruction file disagrees with the request. "
+        "missing-skill: the agent lacked a skill or knowledge. "
+        "wrong-domain: the agent answered a different question. "
+        "unclear-prompt: the request was vague. "
+        "agent-uncertainty: the agent hedged and the user had to step in."))
+    title: str = Field(description="The problem, in 8 words or fewer.")
+    detail: str = Field(description="One or two sentences. Say what went wrong and what it cost.")
+    quote: str = Field(description=_QUOTE + " A resolved friction did not happen today, so it needs no quote: leave the quote and the id empty.")
+    evidence_turn_id: str = Field(description=_TURN)
+    status: Literal["new", "recurring", "resolved"] = Field(description=(
+        "new: no past Reflection has this friction. recurring: a past Reflection has it and it is still here. "
+        "resolved: a past Reflection has it and it is gone today. Find out with the history tools."))
+    recurring_days: list[Annotated[str, StringConstraints(pattern=_DATE)]] = Field(description=(
+        "The dates (YYYY-MM-DD) of the past days that had this friction. Read them with the history tools. "
+        "Empty when the status is new."))
+
+
+class CoreQuestion(BaseModel):
+    question: str = Field(description="The hard question that the user is working on, in one short sentence.")
+    why_now: str = Field(description="One or two sentences. Say why the question needs the attention of the user now.")
+    first_seen: Annotated[str, StringConstraints(pattern=_DATE)] = Field(description=(
+        "The date (YYYY-MM-DD) of the first day that this question showed. "
+        "Find it with the history tools. Use today if the status is new."))
+    status: Literal["new", "continuing", "answered"] = Field(description=(
+        "new: no past Reflection has this question. continuing: a past Reflection has it and it is still open. "
+        "answered: a past Reflection has it and the day answered it."))
+    quote: str = Field(description=_QUOTE)
+    evidence_turn_id: str = Field(description=_TURN)
+
+
+class Topic(BaseModel):
+    topic: str = Field(description=(
+        "A short, specific name: a project, a feature or a problem. "
+        "Never a broad word such as engineering or software engineering."))
+    weight: float = Field(ge=0.0, le=1.0, description=(
+        "How strong the emotion was on this topic, from the key moments. "
+        "One intense rejection weighs more than one calm hour."))
+    is_new: bool = Field(description="True when no Reflection of the past 7 days has this topic. Check with the history tools.")
 
 
 class Recommendation(BaseModel):
@@ -48,12 +121,10 @@ class Recommendation(BaseModel):
     reason: str
 
 
-# ── Delta models (what changed vs yesterday) ──────────────────────────────────
-
-class FrictionDelta(BaseModel):
-    description: str
-    status: Literal["resolved", "persisting", "new"]
-    days_persisting: int = 0                                   # 0 = new or resolved today
+class YesterdayChange(BaseModel):
+    """One recommendation of the day before, and whether the user did it. Code copies it from the observation."""
+    change: str
+    happened: bool
 
 
 # ── Stage 1 output: DayObservation ───────────────────────────────────────────
@@ -105,42 +176,36 @@ class MergedText(BaseModel):
 # ── Final output: Reflection ────────────────────────────────────────────────────
 
 class ReflectionDraft(BaseModel):
-    """What the Synthesizer model writes. Code adds the fields copied from the observation."""
+    """What the Synthesizer model writes. Code adds the fields it knows (the label and yesterday_changes)."""
     date: str
 
-    # Mind map
-    mind_map_nodes: list[MindMapNode]
-
-    # Your side
-    your_mood: MoodSignal
-    your_question: ImplicitQuestion
-
-    # Agent side
-    agent_mood: MoodSignal
-
-    # The one takeaway worth remembering a month from now
-    insight: str = ""
-
-    # 3 scannable bullets, each "<emoji> <max 8 simple words>" (defaulted: old docs lack it)
-    tldr: list[str] = []
-
-    # Alignment
-    alignment_score: float = Field(ge=0.0, le=1.0)
-    alignment_label: Literal["aligned", "mild-friction", "friction", "misaligned"]
-    friction_points: list[FrictionPoint]
-    recommendations: list[Recommendation]
-
-    # Delta layer — what changed from yesterday
-    friction_deltas: list[FrictionDelta]
-
-    # Voice context
-    synthesis_context: str                # 2-3 paragraph voice briefing
+    aha: Aha | None = Field(description=(
+        "The positive moment of the day: the user learned something, found a good idea or was pleasantly surprised. "
+        "Positive only. A friction is not an aha. Use null when the day had no such moment."))
+    frictions: list[Friction] = Field(description=(
+        "The negative moments of the day: things that went wrong. Put the worst first."))
+    core_questions: list[CoreQuestion] = Field(description=(
+        "The one or two core problems on the mind of the user that need attention. "
+        "Choose the hard questions, not the small tasks. Track each one across days with the history tools. "
+        "At most 2. Code drops the rest."))
+    user_mood: MoodSignal = Field(description="How the user felt. Use mood_signals_user and the key moments.")
+    agent_mood: MoodSignal = Field(description="How the agents behaved. Use mood_signals_agent and the key moments.")
+    topics: list[Topic] = Field(description="The topics of the day. Start from topics_raw. There is no limit on the count.")
+    alignment_score: float = Field(ge=0.0, le=1.0, description=_score_description())
+    recommendations: list[Recommendation] = Field(description=(
+        "At most 4. Put the highest-impact change first: it is the experiment for today. "
+        "Write it so that tonight's Reflection can check whether it happened. "
+        "Prefer a change to a harness file (CLAUDE.md line, MCP config, prompt pattern) over a habit. "
+        "Name a file or a behavior, not a principle. Put the condition first: "
+        "If the prompt is vague, add a one-line context block to CLAUDE.md. "
+        "If the user did not follow yesterday's recommendation, say so: Recommended yesterday, not acted on."))
 
 
 class Reflection(ReflectionDraft):
-    # Copied by code from the DayObservation (yesterday_recs_followed / yesterday_recs_ignored)
-    acted_on_recommendations: list[str]   # which of yesterday's recs were followed
-    ignored_recommendations: list[str] = []  # yesterday's recs not acted on (defaulted: pre-existing docs lack it)
+    # Set by code: the label from the score bands, and the changes from the
+    # DayObservation (yesterday_recs_followed / yesterday_recs_ignored).
+    alignment_label: AlignmentLabel
+    yesterday_changes: list[YesterdayChange]
 
 
 # ── Cloud export: the allow-list of what may leave the machine ────────────────
@@ -168,30 +233,44 @@ def _capped(max_len: int):
     return Annotated[str, BeforeValidator(prepare), StringConstraints(max_length=max_len)]
 
 
-Label = _capped(200)      # topics, sources, model names, file paths, tldr bullets
+Label = _capped(200)      # topics, titles, sources, model names, file paths, turn ids
 Quote = _capped(500)      # short evidence quotes
 Text = _capped(1000)      # one-paragraph summaries, actions, questions
-Long = _capped(4000)      # multi-paragraph briefings
+Long = _capped(4000)      # multi-paragraph text
 Date = Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$", max_length=10)]
 
 
-class CloudMindMapNode(MindMapNode):
-    topic: Label
+class CloudAha(Aha):
+    title: Label
+    detail: Text
+    quote: Quote
+    evidence_turn_id: Label
 
 
 class CloudMoodSignal(MoodSignal):
     summary: Text
-    evidence: Quote
+    quote: Quote
+    evidence_turn_id: Label
 
 
-class CloudImplicitQuestion(ImplicitQuestion):
+class CloudFriction(Friction):
+    title: Label
+    detail: Text
+    quote: Quote
+    evidence_turn_id: Label
+    recurring_days: list[Date] = Field(max_length=100)
+
+
+class CloudCoreQuestion(CoreQuestion):
     question: Text
-    evidence: Quote
+    why_now: Text
+    first_seen: Date
+    quote: Quote
+    evidence_turn_id: Label
 
 
-class CloudFrictionPoint(FrictionPoint):
-    description: Text
-    evidence: Quote
+class CloudTopic(Topic):
+    topic: Label
 
 
 class CloudRecommendation(Recommendation):
@@ -199,8 +278,8 @@ class CloudRecommendation(Recommendation):
     reason: Text
 
 
-class CloudFrictionDelta(FrictionDelta):
-    description: Text
+class CloudYesterdayChange(YesterdayChange):
+    change: Text
 
 
 class CloudKeyMoment(KeyMoment):
@@ -214,17 +293,13 @@ class CloudReflection(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     date: Date
-    mind_map_nodes: list[CloudMindMapNode] = Field(max_length=100)
-    your_mood: CloudMoodSignal
-    your_question: CloudImplicitQuestion
+    aha: CloudAha | None = None
+    frictions: list[CloudFriction] = Field(max_length=50)
+    core_questions: list[CloudCoreQuestion] = Field(max_length=10)
+    yesterday_changes: list[CloudYesterdayChange] = Field(max_length=50)
+    user_mood: CloudMoodSignal
     agent_mood: CloudMoodSignal
-    insight: Text = ""
-    tldr: list[Label] = Field([], max_length=10)
+    topics: list[CloudTopic] = Field(max_length=100)
     alignment_score: float = Field(ge=0.0, le=1.0)
-    alignment_label: Literal["aligned", "mild-friction", "friction", "misaligned"]
-    friction_points: list[CloudFrictionPoint] = Field(max_length=50)
+    alignment_label: AlignmentLabel
     recommendations: list[CloudRecommendation] = Field(max_length=50)
-    friction_deltas: list[CloudFrictionDelta] = Field(max_length=50)
-    acted_on_recommendations: list[Text] = Field(max_length=50)
-    ignored_recommendations: list[Text] = Field([], max_length=50)
-    synthesis_context: Long

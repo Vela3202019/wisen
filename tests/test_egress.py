@@ -45,24 +45,24 @@ MARKERS = [
 
 
 def _reflection() -> dict:
-    mood = {"label": "iterating", "summary": "small loops", "evidence": QUOTE}
-    question = {"question": "Is the hook registered twice?", "evidence": QUOTE}
+    mood = {"label": "iterating", "summary": "small loops", "quote": QUOTE, "evidence_turn_id": "t1"}
     return {
         "date": "2026-10-17",
-        "mind_map_nodes": [{"topic": "hooks", "weight": 0.8, "is_new": True}],
-        "your_mood": mood,
-        "your_question": question,
+        "aha": {"title": "One hook, two files", "detail": "One hook ran from two settings files.",
+                "quote": QUOTE, "evidence_turn_id": "t1"},
+        "frictions": [{"kind": "config-conflict", "title": "Two hooks", "detail": "The hook ran twice.",
+                       "quote": QUOTE, "evidence_turn_id": "t1", "status": "recurring",
+                       "recurring_days": ["2026-10-15", "2026-10-16"]}],
+        "core_questions": [{"question": "Is the hook registered twice?", "why_now": "It ran twice again.",
+                            "first_seen": "2026-10-15", "status": "continuing",
+                            "quote": QUOTE, "evidence_turn_id": "t1"}],
+        "yesterday_changes": [{"change": "Remove one hook.", "happened": False}],
+        "user_mood": mood,
         "agent_mood": {**mood, "label": "confident"},
-        "insight": "One hook ran from two settings files.",
-        "tldr": ["🔁 Hook ran twice"],
+        "topics": [{"topic": "hooks", "weight": 0.8, "is_new": True}],
         "alignment_score": 0.7,
         "alignment_label": "mild-friction",
-        "friction_points": [{"type": "config-conflict", "description": "Two hooks.", "evidence": QUOTE}],
         "recommendations": [{"target": "claude-md", "action": "Remove one hook.", "reason": "Duplicate."}],
-        "friction_deltas": [{"description": "Two hooks.", "status": "new", "days_persisting": 0}],
-        "acted_on_recommendations": [],
-        "ignored_recommendations": [],
-        "synthesis_context": "The hook ran twice because two files registered it.",
     }
 
 
@@ -77,8 +77,19 @@ def _poisoned_doc() -> dict:
         "day_summary": "CANARY_DAY_SUMMARY",
     }
     doc["key_moments"] = [{"session_source": "codex", "turn_id": "t1", "quote": "CANARY_KEY_MOMENT_QUOTE", "significance": "x"}]
-    doc["your_mood"]["raw_prompt"] = "CANARY_NESTED_EXTRA"
+    doc["user_mood"]["raw_prompt"] = "CANARY_NESTED_EXTRA"
+    doc["frictions"][0]["raw_turn"] = "CANARY_NESTED_EXTRA"
     # An old stored Reflection still holds the fields the Synthesizer no longer writes.
+    doc["tldr"] = ["CANARY_REMOVED_FIELD"]
+    doc["synthesis_context"] = "CANARY_REMOVED_FIELD"
+    doc["insight"] = "CANARY_REMOVED_FIELD"
+    doc["your_question"] = {"question": "CANARY_REMOVED_FIELD", "evidence": "x"}
+    doc["your_mood"] = {"label": "iterating", "summary": "CANARY_REMOVED_FIELD", "evidence": "x"}
+    doc["friction_points"] = [{"type": "config-conflict", "description": "CANARY_REMOVED_FIELD", "evidence": "x"}]
+    doc["friction_deltas"] = [{"description": "CANARY_REMOVED_FIELD", "status": "new", "days_persisting": 0}]
+    doc["mind_map_nodes"] = [{"topic": "CANARY_REMOVED_FIELD", "weight": 0.5, "is_new": True}]
+    doc["acted_on_recommendations"] = ["CANARY_REMOVED_FIELD"]
+    doc["ignored_recommendations"] = ["CANARY_REMOVED_FIELD"]
     doc["mind_map_edges"] = [["CANARY_REMOVED_FIELD", "x"]]
     doc["agent_question"] = {"question": "CANARY_REMOVED_FIELD", "evidence": "x"}
     doc["config_diffs"] = [{"file": "CANARY_REMOVED_FIELD", "change_type": "modified", "summary": "x"}]
@@ -114,7 +125,7 @@ def test_allow_listed_fields_round_trip():
     out = json.loads(_export([_poisoned_doc()]))
     assert {k: v for k, v in out.items() if k not in ENVELOPE} == _reflection()
     assert out["packet_type"] == "result" and out["schema_version"] == 1 and out["user_id"]
-    assert out["friction_points"][0]["evidence"] == QUOTE
+    assert out["frictions"][0]["quote"] == QUOTE and out["aha"]["evidence_turn_id"] == "t1"
     print("✓ egress: allow-listed fields (incl. evidence quotes) round-trip")
 
 
@@ -127,8 +138,9 @@ def test_allow_list_is_reflection_fields():
 
 def _sensitive_doc() -> dict:
     doc = _reflection()
-    doc["insight"] = f"Set ANTHROPIC_API_KEY={FAKE_KEY} before running {ABS_PATH}; ask {EMAIL}."
-    doc["friction_points"][0]["evidence"] = f"why is {FAKE_KEY} rejected?"
+    doc["aha"]["detail"] = f"Set ANTHROPIC_API_KEY={FAKE_KEY} before running {ABS_PATH}; ask {EMAIL}."
+    doc["frictions"][0]["quote"] = f"why is {FAKE_KEY} rejected?"
+    doc["core_questions"][0]["why_now"] = f"Mail {EMAIL} about {ABS_PATH}."
     doc["recommendations"][0]["action"] = "Edit /Users/alice/.claude/settings.json"
     return doc
 
@@ -138,8 +150,9 @@ def test_sensitive_values_never_leave():
     for value in (FAKE_KEY, "alice", "/Users/", EMAIL, "acme-corp"):
         assert value not in out, f"leaked: {value}"
     data = json.loads(out)
-    assert "<secret>" in data["insight"] and "<email>" in data["insight"]
-    assert "~/clients/acme/secret_plan.py" in data["insight"]
+    assert "<secret>" in data["aha"]["detail"] and "<email>" in data["aha"]["detail"]
+    assert "~/clients/acme/secret_plan.py" in data["aha"]["detail"]
+    assert "<secret>" in data["frictions"][0]["quote"] and "<email>" in data["core_questions"][0]["why_now"]
     assert data["recommendations"][0]["action"] == "Edit ~/.claude/settings.json"
     print("✓ egress: fake API key, absolute paths and email are scrubbed")
 
@@ -187,7 +200,7 @@ def test_off_schema_is_rejected():
     packet = result_packet(_reflection())
     rejected = [
         {**packet, "raw_transcript": "CANARY_REJECTED"},                             # top-level field
-        {**packet, "your_mood": {**packet["your_mood"], "raw": "CANARY_REJECTED"}},  # nested field
+        {**packet, "user_mood": {**packet["user_mood"], "raw": "CANARY_REJECTED"}},  # nested field
         {**packet, "packet_type": "transcript"},                        # unknown packet
         {**packet, "date": "../../etc/passwd"},                         # not a date
     ]
@@ -204,9 +217,9 @@ def test_off_schema_is_rejected():
 
 def test_text_is_capped():
     packet = result_packet(_reflection())
-    packet["synthesis_context"] = "a" * 10_000
+    packet["aha"]["detail"] = "a" * 10_000
     out = egress.check(packet)
-    assert len(out.synthesis_context) == 4000 and out.synthesis_context.endswith("…")
+    assert len(out.aha.detail) == 1000 and out.aha.detail.endswith("…")
     try:  # the receiving end rejects instead of truncating
         type(out).model_validate(packet)
     except ValueError:
@@ -254,7 +267,7 @@ def test_packet_id_is_stable_content_hash():
     assert len(first["packet_id"]) == 64 and first["packet_id"] == again["packet_id"]
     datetime.fromisoformat(first["created_at"])
     changed = _reflection()
-    changed["insight"] = "Something else."
+    changed["aha"]["detail"] = "Something else."
     assert result_packet(changed)["packet_id"] != first["packet_id"]
     obs = DayObservation(
         mood_signals_user="terse", mood_signals_agent="careful", topics_raw=[], key_moments=[],
@@ -266,9 +279,9 @@ def test_packet_id_is_stable_content_hash():
     assert len(ids) == 3
     # the id hashes the redacted content, so it reveals nothing the packet does not
     secret = _reflection()
-    secret["insight"] = f"key {FAKE_KEY}"
+    secret["aha"]["detail"] = f"key {FAKE_KEY}"
     masked = _reflection()
-    masked["insight"] = "key <secret>"
+    masked["aha"]["detail"] = "key <secret>"
     assert result_packet(secret)["packet_id"] == result_packet(masked)["packet_id"]
     for packet in (first, observation_packet(obs, "2026-10-17"), usage_packet(usage)):
         for field in ("packet_id", "created_at"):
@@ -283,14 +296,14 @@ def test_packet_id_is_stable_content_hash():
 def test_rejected_doc_is_skipped_without_its_text():
     bad = _reflection()
     bad["date"] = "2026-10-16"
-    bad["tldr"] = [f"CANARY_REJECTED {i}" for i in range(11)]
+    bad["frictions"] = [{**bad["frictions"][0], "title": f"CANARY_REJECTED {i}"} for i in range(51)]
     err = io.StringIO()
     with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(err):
         count = asyncio.run(export_reflections(_FakeStore([bad, _reflection()]), Path(tmp)))
         written = sorted(p.name for p in Path(tmp).glob("*.json"))
     assert count == 1 and written == ["2026-10-17.json"], (count, written)
     report = err.getvalue()
-    assert "2026-10-16" in report and "tldr" in report and "CANARY_REJECTED" not in report, report
+    assert "2026-10-16" in report and "frictions" in report and "CANARY_REJECTED" not in report, report
     print("✓ egress: a rejected reflection is skipped and reported without its text")
 
 

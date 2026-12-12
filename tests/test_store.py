@@ -20,8 +20,8 @@ def _reflection(date: str, score: float) -> dict:
         "date": date,
         "alignment_score": score,
         "alignment_label": "aligned",
-        "your_mood": {"label": "deep-focus", "summary": "s", "evidence": "a quote"},
-        "tldr": ["one", "two"],
+        "user_mood": {"label": "deep-focus", "summary": "s", "quote": "a quote", "evidence_turn_id": "t1"},
+        "topics": [{"topic": "one", "weight": 0.5, "is_new": True}],
     }
 
 

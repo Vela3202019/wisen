@@ -34,6 +34,8 @@ from wisen.synthesis.schema import (
     MergedText,
     Reflection,
     ReflectionDraft,
+    YesterdayChange,
+    label_for_score,
 )
 
 if TYPE_CHECKING:
@@ -146,29 +148,24 @@ def _format_yesterday(doc: dict | None) -> str:
     lines = [
         f"## Yesterday's Reflection ({doc.get('date', 'unknown')})",
         f"Alignment: {doc.get('alignment_score', '?')} ({doc.get('alignment_label', '?')})",
-        f"Your mood: {doc.get('your_mood', {}).get('label', '?')}",
-        f"Agent mood: {doc.get('agent_mood', {}).get('label', '?')}",
+        f"Your mood: {(doc.get('user_mood') or {}).get('label', '?')}",
+        f"Agent mood: {(doc.get('agent_mood') or {}).get('label', '?')}",
     ]
-    fps = doc.get("friction_points", [])
-    if fps:
-        lines.append("Friction points:")
-        for fp in fps:
-            lines.append(f"  [{fp.get('type')}] {fp.get('description')}")
+    frictions = doc.get("frictions", [])
+    if frictions:
+        lines.append("Frictions:")
+        for f in frictions:
+            lines.append(f"  [{f.get('kind')}, {f.get('status')}] {f.get('title')}")
     recs = doc.get("recommendations", [])
     if recs:
         lines.append("Recommendations given:")
         for r in recs:
             lines.append(f"  → [{r.get('target')}] {r.get('action')}")
-    acted = doc.get("acted_on_recommendations", [])
-    if acted:
-        lines.append("Acted on (from day before):")
-        for a in acted:
-            lines.append(f"  ✓ {a}")
-    ignored = doc.get("ignored_recommendations", [])
-    if ignored:
-        lines.append("Still not acted on (from day before):")
-        for i in ignored:
-            lines.append(f"  ✗ {i}")
+    changes = doc.get("yesterday_changes", [])
+    if changes:
+        lines.append("Changes from the day before:")
+        for c in changes:
+            lines.append(f"  {'✓' if c.get('happened') else '✗'} {c.get('change')}")
     return "\n".join(lines)
 
 
@@ -470,22 +467,30 @@ async def reflect(
     observation: DayObservation, day_facts: "facts.DayFacts | None", date: str, model: str, store=None
 ) -> Reflection:
     """Stage 2: Synthesizer. It reads past Reflections through tools in `store`
-    (the local store unless given one); code copies the recommendation fields
-    from the observation."""
-    from wisen.synthesis import history_tools
+    (the local store unless given one). Code checks the evidence of the draft
+    against the key moments, measures its text (the trace holds both), sets the
+    label from the score and copies yesterday_changes from the observation."""
+    from wisen.synthesis import evidence, history_tools, text_shape
 
     print("  [Stage 2] Synthesizer producing Reflection...")
     tools = history_tools.HistoryTools(store or get_store(), date)
     draft, run = await _run_synthesizer(tools, _build_synthesizer_context(observation, day_facts), model)
+    evidence_counts = evidence.keep_verified_reflection(draft, observation.key_moments)
     summary = tools.summary()
-    path = history_tools.save_trace(date, {"date": date, **run, **summary})
+    path = history_tools.save_trace(date, {"date": date, **run, **summary, "evidence": evidence_counts,
+                                           "text_shape": text_shape.measure(draft)})
     reflection = Reflection(
         **{**draft.model_dump(), "date": date},
-        acted_on_recommendations=observation.yesterday_recs_followed,
-        ignored_recommendations=observation.yesterday_recs_ignored,
+        alignment_label=label_for_score(draft.alignment_score),
+        yesterday_changes=(
+            [YesterdayChange(change=c, happened=True) for c in observation.yesterday_recs_followed]
+            + [YesterdayChange(change=c, happened=False) for c in observation.yesterday_recs_ignored]),
     )
     print(f"  [Stage 2] Done. Alignment: {reflection.alignment_score:.2f} ({reflection.alignment_label}); "
-          f"{summary['tool_calls']} history tool calls, read {len(summary['days_read'])} days; trace {path}")
+          f"{summary['tool_calls']} history tool calls, read {len(summary['days_read'])} days; "
+          f"evidence: dropped {evidence_counts['frictions_dropped']} frictions and "
+          f"{evidence_counts['core_questions_dropped']} core questions, removed the evidence of "
+          f"{len(evidence_counts['evidence_removed'])} fields; trace {path}")
     return reflection
 
 

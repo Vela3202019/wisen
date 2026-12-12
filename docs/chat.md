@@ -1,7 +1,7 @@
 # Chat
 
-`POST /chat` (SSE) talks to an agent grounded in your latest reflection, with
-five tools: three that read past reflections (`list_past_reflections` for
+`POST /chat` (SSE) talks to an agent that reads your reflections through
+its tools, with five of them: three that read past reflections (`list_past_reflections` for
 trends, `search_past_reflections` for a mention, `read_past_reflection` for the
 fields of one day), grep-first search over your raw session history across all
 agents, and search over your harness configs. The three reflection tools are the

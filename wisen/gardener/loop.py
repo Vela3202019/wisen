@@ -112,7 +112,7 @@ def past_outcomes(store: SqliteStore, limit: int = 50) -> list[dict]:
 def wants_tending(reflection: dict) -> bool:
     """Run the Gardener only when the day points at an instruction file."""
     return (any(r.get("target") in TENDS for r in reflection.get("recommendations", []))
-            or any(f.get("type") == "missing-skill" for f in reflection.get("friction_points", [])))
+            or any(f.get("kind") == "missing-skill" for f in reflection.get("frictions", [])))
 
 
 async def recent_reflections(store: SqliteStore, day: str) -> list[dict]:
@@ -125,12 +125,12 @@ async def build_prompt(store: SqliteStore, day: str) -> str:
     lines = [f"Today is {day}.", "", "## Recent reflections, newest first"]
     for r in await recent_reflections(store, day):
         lines.append(f"\n### {r.get('date')} ({r.get('alignment_label', '?')})")
-        for f in r.get("friction_points", []):
-            lines.append(f"- friction [{f.get('type')}]: {f.get('description')} (evidence: {f.get('evidence')})")
+        for f in r.get("frictions", []):
+            lines.append(f"- friction [{f.get('kind')}]: {f.get('detail')} (evidence: {f.get('quote')})")
         for rec in r.get("recommendations", []):
             lines.append(f"- recommendation [{rec.get('target')}]: {rec.get('action')} — {rec.get('reason')}")
-        if r.get("insight"):
-            lines.append(f"- insight: {r['insight']}")
+        if r.get("aha"):
+            lines.append(f"- aha: {r['aha']['detail']}")
     outcomes = await asyncio.to_thread(past_outcomes, store)
     lines += ["", "## Your past proposals and what happened to them (past_proposals has their content)"]
     for o in outcomes:

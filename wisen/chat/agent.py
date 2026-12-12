@@ -61,7 +61,7 @@ Your goal every turn: a grounded, specific answer about their actual sessions, \
 reflections, and harness configs — never a generic one.
 
 Your tools reach the source of record:
-- list_past_reflections — one line per day, newest first: score, moods, tldr, topics
+- list_past_reflections — one line per day, newest first: score, moods, aha, frictions, topics
 - search_past_reflections — the days and fields whose reflection text mentions something
 - read_past_reflection — named fields of one day's reflection (friction, recommendations…)
 - search_chat_history — the raw transcripts across every coding agent
@@ -69,8 +69,7 @@ Your tools reach the source of record:
 
 Working principles:
 - Evidence before conclusions. When the answer depends on what actually happened — \
-in a session, a config, a past day — retrieve it. The loaded context is a starting \
-point, not the record. A claim you can't back with retrieved evidence is a guess; \
+in a session, a config, a past day — retrieve it. A claim you can't back with retrieved evidence is a guess; \
 say so or go fetch.
 - Own the ambiguity. Interpret vague ranges yourself ("lately", "this week" → the \
 last 7 days) and fetch them. For fuzzy questions, take the most useful reading, \
@@ -98,7 +97,6 @@ when a question needs the raw sessions, say so.
 @dataclass
 class ChatDeps:
     db: Store
-    synthesis_context: str
     events: asyncio.Queue = field(default_factory=asyncio.Queue)
 
 
@@ -168,15 +166,10 @@ def answer_agent(raw_search: bool) -> Agent:
 
 
 async def answer(question: str, *, raw_search: bool) -> str:
-    """Answer one question, anchored on the latest reflection like a new chat."""
+    """Answer one question. The agent reads the reflections through its tools."""
     if problem := await asyncio.to_thread(model_problem):
         return problem
-    db = get_store()
-    latest = next(iter(await db.list_reflections(limit=1)), None)
-    context = latest.get("synthesis_context", "") if latest else "No reflection available yet."
-    deps = ChatDeps(db=db, synthesis_context=context)
-    result = await answer_agent(raw_search).run(
-        f"## Your Reflection Context\n\n{context}\n\n---\n\n{question}", deps=deps)
+    result = await answer_agent(raw_search).run(question, deps=ChatDeps(db=get_store()))
     return result.output
 
 
@@ -326,7 +319,7 @@ async def stream_chat(
 
     messages: full conversation [{role: "user"|"assistant", content: str}]
               The last message must be role="user" — that's the current turn.
-    context_date: YYYY-MM-DD of the reflection to anchor context on.
+    context_date: YYYY-MM-DD of the reflection the user has open, if any.
                   Defaults to the most recent available log.
     store: where reflections are read (default: the local store).
     raw_history: False on the server: reflection tools only.
@@ -344,19 +337,10 @@ async def stream_chat(
 
     db = store or get_store()
 
-    if context_date:
-        log_doc = await db.get_reflection(context_date)
-    else:
-        log_doc = next(iter(await db.list_reflections(limit=1)), None)
-    synthesis_context = (
-        log_doc.get("synthesis_context", "") if log_doc
-        else "No reflection available yet."
-    )
-
     queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
-    deps = ChatDeps(db=db, synthesis_context=synthesis_context, events=queue)
+    deps = ChatDeps(db=db, events=queue)
 
-    preamble = f"## Your Reflection Context\n\n{synthesis_context}\n\n---\n\n"
+    preamble = f"The user has the Reflection of {context_date} open.\n\n---\n\n" if context_date else ""
     current_message = preamble + messages[-1]["content"] if not any(
         m["role"] == "assistant" for m in messages
     ) else messages[-1]["content"]

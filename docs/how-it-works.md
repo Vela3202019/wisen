@@ -6,8 +6,10 @@ The pipeline is modeled on sleep, and the metaphor is load-bearing:
   emotionally charged moments: rejections, rephrase storms, hedges. The brain
   doesn't replay everything; it replays what mattered.
 - The **Synthesizer** (REM) takes those notes and finds cross-day patterns,
-  unexpected connections, and the one insight conscious review would miss.
-  Its output is your morning briefing.
+  unexpected connections, and the aha conscious review would miss. Its output
+  is the day's reflection: an aha, the frictions, the core questions you are
+  working on, moods, topics and recommendations. Code checks that every quote
+  and turn id in it comes from one of the day's key moments.
 
 ```mermaid
 flowchart LR
@@ -16,11 +18,10 @@ flowchart LR
     end
     A --> N["Normalizer<br/>one shared session shape"]
     N --> O["Observer (NREM)<br/>charged moments, quotes"]
-    O --> S["Synthesizer (REM)<br/>patterns, insight, briefing"]
+    O --> S["Synthesizer (REM)<br/>aha, frictions, core questions"]
     S --> M[("SQLite<br/>reflections + chats")]
     M --> C["Chat agent"]
     M --> D["Dashboard"]
-    M --> V["Voice briefing"]
     M --> G["Gardener<br/>proposals as branches"]
 ```
 

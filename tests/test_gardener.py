@@ -150,16 +150,18 @@ def transcript(project: Path, session: str, start: datetime, branch: str, user_t
 
 
 def reflection(date: str) -> dict:
-    mood = {"label": "iterating", "summary": "small loops", "evidence": "a quote"}
+    mood = {"label": "iterating", "summary": "small loops", "quote": "a quote", "evidence_turn_id": "t1"}
     return {
-        "date": date, "alignment_score": 0.4, "alignment_label": "friction", "insight": "tests keep failing",
-        "friction_points": [{"type": "unclear-prompt", "description": "agents guess the test command",
-                             "evidence": "how do I run the tests?"}],
+        "date": date, "alignment_score": 0.4, "alignment_label": "friction",
+        "aha": {"title": "Tests keep failing", "detail": "tests keep failing", "quote": "a quote",
+                "evidence_turn_id": "t1"},
+        "frictions": [{"kind": "unclear-prompt", "title": "Test command guessed",
+                       "detail": "agents guess the test command", "quote": "how do I run the tests?",
+                       "evidence_turn_id": "t1", "status": "new", "recurring_days": []}],
         "recommendations": [{"target": "claude-md", "action": "Say how to run the tests",
                              "reason": "agents asked three times"}],
-        "mind_map_nodes": [], "your_mood": mood, "agent_mood": mood,
-        "your_question": {"question": "why?", "evidence": "q"},
-        "friction_deltas": [], "acted_on_recommendations": [], "synthesis_context": "a day",
+        "topics": [], "user_mood": mood, "agent_mood": mood,
+        "core_questions": [], "yesterday_changes": [],
     }
 
 

@@ -1,0 +1,105 @@
+"""
+The one-time conversion of a stored Reflection from the old shape to the new one
+(wisen/synthesis/schema.py), run by a store migration (wisen/store.py), so every
+reader sees one shape.
+
+What maps, and from where. All of it is copied by code; no model is involved:
+
+  aha                  insight (title is its first 8 words, detail is all of it)
+  frictions            friction_points: kind, title and detail from `type` and `description`,
+                       quote from `evidence`. status comes from the friction_delta with the same
+                       description (persisting is now recurring); with no such delta it is `new`
+  core_questions       your_question: one item, first seen on the day of the document, status new
+  yesterday_changes    acted_on_recommendations (happened) and ignored_recommendations (not)
+  user_mood            your_mood (quote from `evidence`)
+  agent_mood           agent_mood (quote from `evidence`)
+  topics               mind_map_nodes
+  alignment_label      the score bands of schema.BANDS
+
+What has no source stays empty: `evidence_turn_id` is "" on every converted item (an id is never
+invented for an old day), `recurring_days` is empty, `why_now` is "". A friction_delta that matches
+no friction_point is left out, and so are `tldr`, `synthesis_context` and the fields dropped before
+(mind_map_edges, agent_question, config_diffs, model_usage, seven_day_pattern).
+`recommendations` and the date are unchanged.
+"""
+from collections import Counter
+
+from wisen.synthesis.schema import label_for_score
+
+REMOVED = (
+    "tldr", "synthesis_context", "insight", "your_question", "friction_points", "friction_deltas",
+    "acted_on_recommendations", "ignored_recommendations", "mind_map_nodes", "your_mood",
+    "mind_map_edges", "agent_question", "config_diffs", "model_usage", "seven_day_pattern",
+)
+TITLE_WORDS = 8
+
+
+def _title(text: str) -> str:
+    words = text.split()
+    return " ".join(words[:TITLE_WORDS]) + ("…" if len(words) > TITLE_WORDS else "")
+
+
+def _mood(old: dict) -> dict:
+    return {"label": old.get("label"), "summary": old.get("summary", ""),
+            "quote": old.get("evidence", ""), "evidence_turn_id": ""}
+
+
+def is_old(doc: dict) -> bool:
+    return any(key in doc for key in REMOVED)
+
+
+def convert(doc: dict, stats: Counter | None = None) -> dict:
+    """The document in the new shape. A document already in it is returned as it is."""
+    if not is_old(doc):
+        return doc
+    stats = Counter() if stats is None else stats
+    out = {k: v for k, v in doc.items() if k not in REMOVED}
+
+    if insight := (doc.get("insight") or "").strip():
+        out["aha"] = {"title": _title(insight), "detail": insight, "quote": "", "evidence_turn_id": ""}
+        stats["aha"] += 1
+    else:
+        out["aha"] = None
+
+    deltas = {d.get("description", "").strip().casefold(): d.get("status")
+              for d in doc.get("friction_deltas") or []}
+    frictions = []
+    for point in doc.get("friction_points") or []:
+        text = point.get("description", "")
+        status = deltas.get(text.strip().casefold())
+        stats["status_from_delta" if status else "status_new_no_delta"] += 1
+        frictions.append({
+            "kind": point.get("type"), "title": _title(text), "detail": text,
+            "quote": point.get("evidence", ""), "evidence_turn_id": "",
+            "status": "recurring" if status == "persisting" else status or "new", "recurring_days": [],
+        })
+    out["frictions"] = frictions
+    stats["frictions"] += len(frictions)
+    stats["deltas_left_out"] += len(deltas) - sum(
+        1 for f in frictions if f["detail"].strip().casefold() in deltas)
+
+    question = doc.get("your_question") or {}
+    out["core_questions"] = [{
+        "question": question["question"], "why_now": "", "first_seen": doc["date"], "status": "new",
+        "quote": question.get("evidence", ""), "evidence_turn_id": "",
+    }] if question.get("question") else []
+    stats["core_questions"] += len(out["core_questions"])
+
+    out["yesterday_changes"] = (
+        [{"change": c, "happened": True} for c in doc.get("acted_on_recommendations") or []]
+        + [{"change": c, "happened": False} for c in doc.get("ignored_recommendations") or []])
+    stats["yesterday_changes"] += len(out["yesterday_changes"])
+
+    if "your_mood" in doc:
+        out["user_mood"] = _mood(doc["your_mood"])
+    if "agent_mood" in doc:
+        out["agent_mood"] = _mood(doc["agent_mood"])
+
+    out["topics"] = [{"topic": n["topic"], "weight": n["weight"], "is_new": n["is_new"]}
+                     for n in doc.get("mind_map_nodes") or []]
+    stats["topics"] += len(out["topics"])
+
+    if isinstance(doc.get("alignment_score"), int | float):
+        out["alignment_label"] = label_for_score(doc["alignment_score"])
+    stats["docs"] += 1
+    return out

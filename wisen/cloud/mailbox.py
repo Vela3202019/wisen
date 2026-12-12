@@ -49,7 +49,7 @@ from wisen.cloud.telegram import QUESTION_FAILED, TelegramApi, proposal_message
 from wisen.gardener.applier import MEASURE_AFTER
 from wisen.gardener.targets import HOME, SnapshotFiles
 from wisen.jobs import Job, JobContext, JobEngine, insert_job, ts
-from wisen.packets import ResultPacket, result_packet
+from wisen.packets import ResultPacket, content_id, result_packet
 from wisen.proposals import (
     Decision,
     IllegalTransition,
@@ -58,7 +58,8 @@ from wisen.proposals import (
     Proposals,
     expire_proposal_job,
 )
-from wisen.store import SqliteStore, migrate
+from wisen.store import SqliteStore, backup_database, convert_reflections, migrate
+from wisen.synthesis.legacy import convert
 
 SESSION_TTL = timedelta(days=30)
 PAIRING_TTL = timedelta(minutes=10)
@@ -159,7 +160,30 @@ MIGRATIONS = [
         linked_at TEXT NOT NULL
     );
     """,
+    # 4: stored results in the new Reflection shape (wisen/synthesis/legacy.py).
+    # Core migration 7 converts the `reflections` table when it opens the file;
+    # a file that migration 2 above fills afterwards, and the stored result
+    # packets the dashboard reads, are converted here. A new body gets a new packet_id.
+    lambda conn: _convert_results(conn),
 ]
+
+
+def _convert_results(conn: sqlite3.Connection) -> None:
+    convert_reflections(conn, "cloud")
+    changed = []
+    for user_id, key, body in conn.execute(
+            "SELECT user_id, key, body FROM packets WHERE packet_type = 'result'").fetchall():
+        old = json.loads(body)
+        new = convert(old)
+        if new is not old:
+            new["packet_id"] = content_id(new)
+            changed.append((json.dumps(new), new["packet_id"], user_id, key))
+    if changed:
+        backup = backup_database(conn, "cloud")
+        print(f"  [mailbox] converting {len(changed)} stored result packets to the new shape; "
+              f"the database before the change is saved as {backup}")
+        conn.executemany("UPDATE packets SET body = ?, packet_id = ? WHERE user_id = ? AND packet_type = 'result' "
+                         "AND key = ?", changed)
 
 
 class Conflict(ValueError):

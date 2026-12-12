@@ -9,48 +9,55 @@ from wisen.synthesis.schema import Reflection
 
 SAMPLE_REFLECTION = {
     "date": "2026-07-20",
-    "mind_map_nodes": [
-        {"topic": "billing API", "weight": 0.9, "is_new": False},
-        {"topic": "code comments", "weight": 0.6, "is_new": True},
-        {"topic": "flaky tests", "weight": 0.4, "is_new": False},
-    ],
-    "your_mood": {
-        "label": "iterating",
-        "summary": "Steady progress on the billing API, slowed by the same correction "
-                   "over and over.",
-        "evidence": "\"again: no summary comments above functions\"",
+    "aha": {
+        "title": "One CLAUDE.md line beats four chat corrections",
+        "detail": "You fixed the same habit four times this week. Each fix lasted one session, "
+                  "because none of them reached CLAUDE.md.",
+        "quote": "stop writing summary comments",
+        "evidence_turn_id": "9c41d07ab2e35f10",
     },
-    "your_question": {
+    "frictions": [{
+        "kind": "missing-skill",
+        "title": "Summary comments removed by hand again",
+        "detail": "You removed agent-written summary comments in 3 of today's 4 Claude Code sessions.",
+        "quote": "stop writing summary comments",
+        "evidence_turn_id": "9c41d07ab2e35f10",
+        "status": "recurring",
+        "recurring_days": ["2026-07-17", "2026-07-18", "2026-07-19"],
+    }],
+    "core_questions": [{
         "question": "Why does the agent keep doing something I already said no to?",
-        "evidence": "The same correction in 3 sessions today, and once on Monday.",
+        "why_now": "The same correction came back in 3 sessions today.",
+        "first_seen": "2026-07-17",
+        "status": "continuing",
+        "quote": "again: no summary comments above functions",
+        "evidence_turn_id": "4be7a1c93d02f685",
+    }],
+    "yesterday_changes": [],
+    "user_mood": {
+        "label": "iterating",
+        "summary": "Steady progress on the billing API, slowed by the same correction over and over.",
+        "quote": "again: no summary comments above functions",
+        "evidence_turn_id": "4be7a1c93d02f685",
     },
     "agent_mood": {
         "label": "confident",
         "summary": "Fast and willing, but it forgets corrections between sessions.",
-        "evidence": "Added a summary comment to 6 of the 9 functions it wrote.",
+        "quote": "Added a summary comment to 6 of the 9 functions",
+        "evidence_turn_id": "e02d6f8a17b94c35",
     },
-    "insight": "You corrected the same habit four times this week. Each correction "
-               "lasted one session, because none of them reached CLAUDE.md.",
-    "tldr": ["🔁 Same correction, four times", "🧾 CLAUDE.md silent on comments",
-             "✅ Billing API shipped"],
+    "topics": [
+        {"topic": "billing API", "weight": 0.9, "is_new": False},
+        {"topic": "code comments", "weight": 0.6, "is_new": True},
+        {"topic": "flaky tests", "weight": 0.4, "is_new": False},
+    ],
     "alignment_score": 0.62,
     "alignment_label": "mild-friction",
-    "friction_points": [{
-        "type": "missing-skill",
-        "description": "You removed agent-written summary comments in 3 of today's 4 "
-                       "Claude Code sessions.",
-        "evidence": "\"stop writing summary comments\" (14:02, 15:40, 17:15)",
-    }],
     "recommendations": [{
         "target": "claude-md",
         "action": "Add one line to the repo's CLAUDE.md: no summary comments above functions.",
         "reason": "A rule in CLAUDE.md reaches every session; a correction in chat reaches one.",
     }],
-    "friction_deltas": [{"description": "summary comments", "status": "persisting",
-                         "days_persisting": 3}],
-    "acted_on_recommendations": [],
-    "ignored_recommendations": [],
-    "synthesis_context": "A productive day on the billing API, with one habit you keep fixing by hand.",
 }
 
 SAMPLE_PROPOSAL = {
@@ -79,23 +86,23 @@ def _wrap(text: str, indent: str = "    ") -> str:
 def render() -> str:
     r = Reflection.model_validate(SAMPLE_REFLECTION)
     p = SAMPLE_PROPOSAL
-    friction = r.friction_points[0]
+    friction = r.frictions[0]
     rec = r.recommendations[0]
     lines = [
         "wisen demo: a sample day. No model calls, nothing read from your machine.",
         "",
         f"1. The reflection  ({r.date}; `wisen synthesize`)",
         "",
-        f"  You     {r.your_mood.label}",
-        _wrap(r.your_mood.summary),
+        f"  You     {r.user_mood.label}",
+        _wrap(r.user_mood.summary),
         f"  Agent   {r.agent_mood.label}",
         _wrap(r.agent_mood.summary),
         f"  Alignment {r.alignment_score:.2f} ({r.alignment_label})",
         "",
-        "  Insight",
-        _wrap(r.insight),
-        f"  Friction ({friction.type})",
-        _wrap(f"{friction.description} {friction.evidence}"),
+        "  Aha",
+        _wrap(f"{r.aha.title}. {r.aha.detail}"),
+        f"  Friction ({friction.kind}, {friction.status})",
+        _wrap(f"{friction.detail} \"{friction.quote}\""),
         f"  Recommendation ({rec.target})",
         _wrap(rec.action),
         "",
