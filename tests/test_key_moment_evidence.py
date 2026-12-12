@@ -158,30 +158,13 @@ def test_key_moment_needs_a_turn_id():
     print("✓ KeyMoment: turn_id is required, and the schema describes it")
 
 
-def test_the_synthesizer_gets_the_two_removed_fields_from_the_facts():
+def test_the_observer_no_longer_writes_the_two_removed_fields():
     from wisen.synthesis import facts
-    seen = {}
-
-    async def generate(_system, prompt, _schema, _model):
-        seen["prompt"] = prompt
-        raise StopIteration
-
-    saved = agent._generate
-    agent._generate = generate
-    try:
-        for day_facts in (None, facts.day_facts(_day(), DATE)):
-            try:
-                asyncio.run(agent.reflect(_obs(), None, [], DATE, "m", day_facts))
-            except (StopIteration, RuntimeError):
-                pass
-            assert ("## Observed by code" in seen["prompt"]) == (day_facts is not None)
-    finally:
-        agent._generate = saved
-    assert "config_changes_observed:\nno config file was committed that day" in seen["prompt"]
-    assert "model_usage_observed: no connector records the model" in seen["prompt"]
+    context = agent._build_synthesizer_context(_obs(), facts.day_facts(_day(), DATE))
+    assert "## DayFacts" in context and "## Observed by code" not in context
     assert "config_changes_observed" not in DayObservation.model_fields
     assert "model_usage_observed" not in DayObservation.model_fields
-    print("✓ reflect: config changes come from DayFacts; model usage is stated as not recorded")
+    print("✓ synthesizer context: config changes come from DayFacts; the Observer no longer writes the two fields")
 
 
 def test_tools_have_one_name_each_everywhere():
