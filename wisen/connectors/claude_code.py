@@ -37,6 +37,8 @@ Example events (one JSON object per line):
   {"type": "last-prompt", "prompt": "fix the…"}        # input-box cache (dupes real msg)
   {"type": "queue-operation", "operation": "enqueue"}  # queued-message plumbing
   {"type": "attachment", "attachment": {…}}            # pasted-file metadata
+  {"type": "api-request-blob", "message": {…}}         # a copy of what was sent to the API: every earlier
+                                                       # message again, so its turns and tool calls count twice
 
 Note the outer "type" and inner "role" disagree on purpose (a tool result is
 type=user); we trust message.role. sessionId groups lines after /resume.
@@ -62,7 +64,7 @@ _CLAUDE_DIR = config.root() / ".claude" / "projects"
 
 _SKIP_TYPES = {
     "file-history-snapshot", "attachment",
-    "ai-title", "last-prompt", "queue-operation",
+    "ai-title", "last-prompt", "queue-operation", "api-request-blob",
 }
 
 
