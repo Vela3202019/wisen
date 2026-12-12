@@ -46,6 +46,8 @@ _CORRECTION_RE = re.compile(
     r"^(no\b|stop\b|wait\b|don'?t\b|revert\b|undo\b|that'?s not\b|not what i\b|wrong\b)",
     re.IGNORECASE,
 )
+# A tool result that starts with the marker: `[tool_result] ` is how a connector writes the start of one.
+_REJECTED_RESULT_RE = re.compile(r"^\[tool_result\]\s*" + re.escape(TOOL_REJECTION_MARKER), re.MULTILINE)
 _CONTEXT_TURNS = 12
 _RAPID_CORRECTION_SECONDS = 60
 CLEAN_CHECK = ("Did the agent do something the user would have had to correct, stop or undo, "
@@ -104,7 +106,7 @@ def _detect(text: str, rejection: str, prev_user_ts: datetime | None,
     """Classify one user turn. Returns (detector, correction_text) or None."""
     if rejection:
         return "tool-rejection", truncate_content(rejection, 500)
-    if INTERRUPTION_MARKER in text:
+    if text.lstrip().startswith(INTERRUPTION_MARKER):
         return "interruption", truncate_content(text, 500)
     if _CORRECTION_RE.match(text.strip()):
         return "explicit-correction", truncate_content(text, 500)
@@ -131,7 +133,7 @@ def normalized_predictions(session: NormalizedSession) -> Iterator[tuple[int, De
         if turn.role != "user" or turn.content.startswith("[permission-mode] "):
             continue
         if turn.user_text is None:
-            rejection = turn.content if TOOL_REJECTION_MARKER in turn.content and "[tool_result]" in turn.content else ""
+            rejection = turn.content if _REJECTED_RESULT_RE.search(turn.content) else ""
             if turn.content.lstrip().startswith("[tool_result]") and not rejection:
                 continue  # Pi: the whole turn is tool output, however many lines it has
             text = "\n".join(line for line in turn.content.splitlines() if not line.startswith("[tool_result]"))

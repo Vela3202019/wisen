@@ -144,7 +144,8 @@ def _tool_rejection_text(content) -> str:
         inner = b.get("content", "")
         if isinstance(inner, list):
             inner = _plain_text(inner)
-        if isinstance(inner, str) and TOOL_REJECTION_MARKER in inner:
+        # A real rejection's result starts with the marker; output that only quotes it (a grep of this file) is not one.
+        if isinstance(inner, str) and inner.lstrip().startswith(TOOL_REJECTION_MARKER):
             return inner
     return ""
 
