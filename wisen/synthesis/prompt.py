@@ -221,3 +221,16 @@ of it in ASD-STE100 Simplified Technical English: short, active, no filler. One 
   each under 60 words. Delete every filler word from the list above.
   Collapse synonym rotation. Then return.
 """
+
+
+MERGE_PROMPT = """
+A day of coding-agent sessions was too long for one pass, so the Observer read it in parts, in time
+order. For each part you get four fields: mood_signals_user, mood_signals_agent, commit_drift and
+day_summary. Merge them into one of each for the whole day.
+
+- Write as if one Observer had read the whole day, in the same style and length as one part's fields.
+- Keep what is specific (what was said, which tool, which project); drop repeats across parts.
+- Order matters: say what changed over the day if the parts show it (a mood that turned, a problem
+  that came back later).
+- Use only what the parts say. Do not add anything.
+"""
