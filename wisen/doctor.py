@@ -76,7 +76,7 @@ async def report() -> tuple[str, bool]:
     lines.append(f"  {'✓' if synth_problem is None else '✗'} reflection       {synth}")
     if synth_problem:
         lines.append(f"      {synth_problem}")
-    lines.append(f"  {'✓' if agent_problem is None else '✗'} chat, Gardener   {agent}")
+    lines.append(f"  {'✓' if agent_problem is None else '✗'} chat, replay     {agent}")
     if agent_problem:
         lines.append(f"      {agent_problem}")
 

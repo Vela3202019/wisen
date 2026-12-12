@@ -14,7 +14,7 @@ Synthesis does not use this model by default: it runs on a Claude Pro/Max
 subscription via the Claude Code CLI (WISEN_SYNTH_MODEL=claude-cli:sonnet) — see
 synthesis/claude_cli.py. WISEN_SYNTH_MODEL=api runs it on this model instead.
 
-Chat and the Gardener (`agent_model_name`) run on this model too, or on the
+Chat and the proposal replay (`agent_model_name`) run on this model too, or on the
 developer's own Claude subscription through the Claude Agent SDK
 (claude-sdk:sonnet; see claude_sdk.py). That is their default when no model is
 configured and OPENAI_API_KEY is unset; WISEN_MODEL=claude-sdk:<model> picks it
@@ -22,14 +22,14 @@ explicitly. Evals stay on this API model.
 
 A stage-B server's chat (wisen/cloud) runs on DeepSeek when WISEN_CHAT_MODEL
 names the DeepSeek model (DEEPSEEK_API_KEY is its key); unset, it runs on the
-same model as the Gardener (`agent_model_name`). The subscription is only for
+same model as the proposal replay (`agent_model_name`). The subscription is only for
 a server that holds a single account (the owner). With more, one person's
-subscription must never answer for other people, so chat, the Gardener and
+subscription must never answer for other people, so chat, the proposal replay and
 synthesis refuse a subscription model even when it is configured explicitly
 (`subscription_refused`), and need API models.
 
 Without a usable model — no key for an API model, or the `claude` CLI missing
-or logged out for the subscription — the Gardener and chat skip with one line
+or logged out for the subscription — chat and the proposal replay skip with one line
 (`model_problem`) instead of failing.
 """
 import os
@@ -65,7 +65,7 @@ def model_key_set(model: str) -> bool:
 
 def is_subscription(model: str) -> bool:
     """Whether `model` runs on the developer's own Claude subscription — through
-    the Agent SDK (chat, the Gardener) or the CLI (synthesis) — rather than on a
+    the Agent SDK (chat, the replay) or the CLI (synthesis) — rather than on a
     provider API key."""
     return model.startswith((SDK_PREFIX, CLI_PREFIX))
 
@@ -96,11 +96,11 @@ def subscription_refused(models: Iterable[str]) -> str | None:
         return None
     return (f"this server has {_served_accounts()} accounts and one person's Claude subscription must not "
             "serve others: set an API-key WISEN_MODEL (and WISEN_CHAT_MODEL / WISEN_SYNTH_MODEL=api) "
-            "for chat, the Gardener and synthesis")
+            "for chat, the proposal replay and synthesis")
 
 
 def model_problem(model: str | None = None) -> str | None:
-    """Why chat and the Gardener cannot run, as one line; None when the
+    """Why chat and the proposal replay cannot run, as one line; None when the
     provider's API key is set, or the subscription's `claude` CLI is
     installed and logged in — and, on a server with more than one account,
     when the model is not the subscription's."""
@@ -117,7 +117,7 @@ def model_problem(model: str | None = None) -> str | None:
             claude_cli._NOT_INSTALLED: "not installed: install Claude Code and run `claude auth login`",
             claude_cli._NOT_LOGGED_IN: "not logged in: run `claude auth login`",
         }.get(problem, "not answering `claude auth status --json`: check it is installed and logged in")
-        return (f"Gardener and chat run on your Claude subscription through the `claude` CLI, which is {state}; "
+        return (f"Chat and the proposal replay run on your Claude subscription through the `claude` CLI, which is {state}; "
                 "or set OPENAI_API_KEY (or another WISEN_MODEL and its key) to use the API")
     if model_key_set(name):
         return None
@@ -126,9 +126,9 @@ def model_problem(model: str | None = None) -> str | None:
     if keys is None:
         return None
     if many_accounts():
-        return (f"Gardener and chat need an API key for {provider}: set {' or '.join(keys)} "
+        return (f"Chat and the proposal replay need an API key for {provider}: set {' or '.join(keys)} "
                 "(this server serves more than one account, so it cannot use your Claude subscription)")
-    return (f"Gardener and chat need an API key for {provider}: set {' or '.join(keys)} "
+    return (f"Chat and the proposal replay need an API key for {provider}: set {' or '.join(keys)} "
             f"(or another WISEN_MODEL; {DEFAULT_SDK_MODEL} runs them on your Claude subscription) to enable them")
 
 
@@ -143,7 +143,7 @@ def get_model() -> str:
 def eval_model() -> str:
     """The model evals run on: the configured model, which they need to be an
     API model. `wisen eval` and its miner judge on a key, never on the
-    subscription (the Gardener's replay passes its own model instead)."""
+    subscription (the proposal replay passes its own model instead)."""
     model = get_model()
     if is_subscription(model):
         raise SystemExit(f"evals need an API model, but WISEN_MODEL is {model}; "
@@ -152,7 +152,7 @@ def eval_model() -> str:
 
 
 def agent_model_name() -> str:
-    """The model chat and the Gardener run on: the configured model; with none
+    """The model chat and the proposal replay run on: the configured model; with none
     configured, the default API model when its key is set, else the Claude
     subscription — which a server with more than one account never runs
     (`subscription_refused`)."""
@@ -173,7 +173,7 @@ def as_model(name: str):
 
 def chat_model() -> str:
     """The stage-B server's chat model: DeepSeek, named by WISEN_CHAT_MODEL;
-    unset, the Gardener's own model (`agent_model_name`): the configured model
+    unset, the replay's own model (`agent_model_name`): the configured model
     and its key, else the Claude subscription — which a server with more than
     one account never runs."""
     name = config.get("model", "chat_model", "WISEN_CHAT_MODEL")
