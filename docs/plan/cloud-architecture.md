@@ -320,7 +320,7 @@ packet carries this envelope:
 
 | Packet | Stage | Carries | Never carries |
 |---|---|---|---|
-| `ReflectionPacket` (today's `CloudReflection`) | A | The day's reflection: mood, questions, friction points, recommendations, insight, short evidence quotes | Stage-1 output, raw turns, file paths outside an alias |
+| `ReflectionPacket` (today's `CloudReflection`) | A | The day's reflection: mood, questions, frictions, recommendations, the aha, short evidence quotes | Stage-1 output, raw turns, file paths outside an alias |
 | `ProposalPacket` | A | A Gardener proposal: target file (as `project alias + relative path`), the unified diff, rationale, evidence refs and short quotes, eval results if any, the daily batch it belongs to; for a proposal decided while unpaired, that decision or expiry and its note | The rest of the target repo |
 | `ProposalUpdatePacket` | A (step 5) | A git state the laptop decided (`applied`, `failed`, `merged`, `abandoned`, `measuring`, `kept`, `revert_proposed`), the branch name, a short note (why it failed, why it was kept), and the measured numbers before and after | Repo paths, commit contents |
 | `MetricsPacket` | A (step 5) | One day's verification-loop numbers ([§5.4](#54-verification-loop-climbing-the-hill)): user turns, corrections by detector, tokens, problems solved, human turns per PR | Sessions, prompts, file names |

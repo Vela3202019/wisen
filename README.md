@@ -81,7 +81,7 @@ Then `wisen serve` starts the API and chat on `:8000` (the `[server]` extra:
 - **The Gardener.** Proposes small changes to your `CLAUDE.md`, `AGENTS.md`
   and skill files. Each one is a git branch you approve and merge yourself
   ([docs/gardener.md](https://github.com/Vela3202019/wisen/blob/main/docs/gardener.md)).
-- **Voice briefing.** Hear the morning reflection out loud (the `[voice]` extra).
+- **Voice chat.** Talk with wisen out loud about your agent history (the `[voice]` extra). The voice agent does not read your Reflections yet.
 - **Your own server, optional.** The dashboard on your phone, push
   notifications, an approval inbox and a Telegram bot. It never sees a
   transcript ([docs/server.md](https://github.com/Vela3202019/wisen/blob/main/docs/server.md)).

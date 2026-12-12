@@ -31,6 +31,6 @@ themselves and run under system Python.
 |---|---|
 | `pip install -e ".[server]"` | FastAPI + uvicorn (`wisen serve`) |
 | `pip install -e ".[cloud]"` | FastAPI + uvicorn + pywebpush (`wisen cloud serve`, on your server) |
-| `pip install -e ".[voice]"` | LiveKit voice agent: the morning briefing, out loud |
+| `pip install -e ".[voice]"` | LiveKit voice agent: talk about your agent history, out loud (it does not read Reflections yet) |
 | `pip install -e ".[dev]"` | pytest + ruff |
 | `pip install -e ".[migrate]"` | pymongo, for the one-off `wisen migrate-mongo` |
