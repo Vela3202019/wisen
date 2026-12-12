@@ -64,7 +64,7 @@ The design changes these parts of the current code:
 | The daily run is a launchd one-shot | `scripts/run_synthesis.py` | Becomes a scheduled job; launchd only keeps the laptop daemon alive (steps 3–4) |
 | A stdlib dashboard on the VPS: exported reflection JSON, a `*.req` file queue for triggers, one shared Basic-auth password | `wisen/dashboard/server.py` | Grows into the server (step 4) |
 | What may leave the machine is one allow-list model, `CloudReflection`, guarded by a canary test | `wisen/synthesis/schema.py`, `wisen/export.py`, `tests/test_egress.py` | Becomes the first packet type (step 2) |
-| The Observer sends each turn cut to 400 characters to the model provider | `wisen/synthesis/agent.py` (`_format_session`) | Cap may become configurable, up to about 4,000 characters (not yet scheduled; open question 12) |
+| The Observer sends each turn cut by its kind (typed 4,000, agent 1,000, tool output 200 characters) to the model provider | `wisen/synthesis/agent.py` (`_format_session`) | Caps may become configurable (not yet scheduled; open question 12) |
 | Recommendations are typed (`claude-md`, `agents-md`, …) but nothing acts on them | `wisen/synthesis/schema.py` (`Recommendation`) | The Gardener turns them into proposals (step 5) |
 | The eval-loop plan auto-applies a config change on a branch when the replay eval improves | `docs/plan/eval-loop.md` (Phase 3) | Superseded: replay results become evidence on a proposal; a human still approves |
 

@@ -52,7 +52,6 @@ from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
     compute_metadata,
-    truncate_content,
 )
 
 _CLAUDE_DIR = config.root() / ".claude" / "projects"
@@ -199,7 +198,7 @@ def _events_to_turns(events: list[dict]) -> list[Turn]:
             ts = datetime.now(UTC)
         last_ts = ts
 
-        text = truncate_content(_extract_text(content))
+        text = _extract_text(content)
         if not text.strip():
             continue
 

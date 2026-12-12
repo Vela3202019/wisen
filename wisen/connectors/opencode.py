@@ -17,7 +17,6 @@ from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
     compute_metadata,
-    truncate_content,
 )
 
 _DB_PATH = config.root() / ".local" / "share" / "opencode" / "opencode.db"
@@ -98,7 +97,7 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
             role = m.get("role", "")
             if role not in ("user", "assistant"):
                 continue
-            content = truncate_content(m.get("content", "").strip())
+            content = m.get("content", "").strip()
             if not content:
                 continue
             turns.append(Turn(

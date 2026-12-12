@@ -161,7 +161,8 @@ A real reflection, abridged:
 - **Stays on your machine:** raw transcripts, git history and agent configs
   (wisen does not copy them), the SQLite file and your API keys.
 - **Goes to the model provider you pick:** excerpts of the day's sessions
-  (each turn cut to 400 characters, and a turn can include tool output), up to 20 config
+  (what you typed up to 4,000 characters, agent text 1,000, tool output 200; longer
+  turns keep their start and end; harness-injected messages are left out), up to 20 config
   files, commit messages, and chat search results. Synthesis defaults to
   `claude-cli:…`, and chat and the Gardener to `claude-sdk:…` when no API key
   is set. Both send this to Anthropic under your own Claude account.

@@ -12,7 +12,12 @@ from pydantic import BaseModel
 from pydantic_ai import Agent
 
 from wisen.connectors.agent_configs import AgentConfig
-from wisen.ingestion.normalizer import NormalizedSession
+from wisen.ingestion.normalizer import (
+    HARNESS_RE,
+    INTERRUPTION_MARKER,
+    NormalizedSession,
+    Turn,
+)
 from wisen.ingestion.pipeline import IngestResult
 from wisen.jobs import PermanentFailure
 from wisen.llm import get_model, is_subscription, subscription_refused
@@ -30,6 +35,47 @@ def turn_id(session: NormalizedSession, index: int) -> str:
     return sha256(f"{session.source}:{session.session_id}:{index}".encode()).hexdigest()[:16]
 
 
+TYPED_CAP = 4000
+AGENT_CAP = 1000
+TOOL_CAP = 200
+_TOOL_PREFIX = "[tool_result]"
+
+
+def _head_tail(text: str, cap: int) -> str:
+    """Keep the start and the end of a long text, with a marker in the middle."""
+    if len(text) <= cap:
+        return text
+    head = cap // 2
+    tail = cap - head
+    return f"{text[:head]}…[cut {len(text) - cap:,} chars]…{text[-tail:]}"
+
+
+def _tool_view(text: str) -> str:
+    if len(text) <= TOOL_CAP:
+        return text
+    return f"{text[:TOOL_CAP]}… [cut {len(text) - TOOL_CAP:,} chars]"
+
+
+def _turn_parts(t: Turn) -> list[tuple[str, str]]:
+    """What the Observer sees of one turn, as (kind, text) pieces. Kinds: typed,
+    agent, tool, kept (always in full). No pieces means the turn is dropped."""
+    if t.role == "assistant":
+        return [("agent", _head_tail(t.content, AGENT_CAP))]
+    typed = t.user_text if t.user_text is not None else t.content
+    if typed.lstrip().startswith(_TOOL_PREFIX):  # Pi: the whole turn is tool output
+        typed = ""
+    tool = t.content.replace(typed, "", 1).strip() if typed else t.content
+    if t.tool_rejected or t.content.startswith("[permission-mode]") or \
+            typed.lstrip().startswith(INTERRUPTION_MARKER):
+        return [("kept", t.content)]
+    parts = []
+    if typed.strip() and not HARNESS_RE.match(typed):
+        parts.append(("typed", _head_tail(typed, TYPED_CAP)))
+    if tool:
+        parts.append(("tool", _tool_view(tool)))
+    return parts
+
+
 def _format_session(s: NormalizedSession) -> str:
     lines = [
         f"[{s.source}] {s.project_name} — {s.date}",
@@ -38,9 +84,13 @@ def _format_session(s: NormalizedSession) -> str:
     ]
     for i, t in enumerate(s.turns):
         prefix = "You" if t.role == "user" else "Agent"
-        if t.role == "user" and s.source != "git":
+        if s.source == "git":  # commit messages: left as they were
+            lines.append(f"{prefix}: {t.content[:400]}")
+            continue
+        parts = _turn_parts(t)
+        if any(kind in ("typed", "kept") for kind, _ in parts):  # tool output alone gets no tag
             lines.append(f"[user-turn-id {turn_id(s, i)}]")
-        lines.append(f"{prefix}: {t.content[:400]}")
+        lines.extend(f"{prefix}: {text}" for _, text in parts)
     return "\n".join(lines)
 
 

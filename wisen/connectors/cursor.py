@@ -30,7 +30,6 @@ from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
     compute_metadata,
-    truncate_content,
 )
 
 _WORKSPACE_ROOT = (
@@ -158,7 +157,7 @@ def _conv_to_turns(conv: list) -> list[Turn]:
                 b.get("text", "") for b in content
                 if isinstance(b, dict) and b.get("type") == "text"
             )
-        content = truncate_content(str(content).strip())
+        content = str(content).strip()
         if not content:
             continue
 

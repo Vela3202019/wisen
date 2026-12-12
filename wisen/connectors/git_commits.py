@@ -47,7 +47,6 @@ from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
     compute_metadata,
-    truncate_content,
 )
 
 _API = "https://api.github.com"
@@ -181,7 +180,7 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
             ) if files else "No files recorded"
 
             ts = c["timestamp"]
-            turns.append(Turn(role="user", content=truncate_content(c["message"]), timestamp=ts))
+            turns.append(Turn(role="user", content=c["message"], timestamp=ts))
             turns.append(Turn(role="assistant", content=files_summary, timestamp=ts))
 
         if not turns:

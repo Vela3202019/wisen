@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from typing import Literal
 
@@ -68,6 +69,11 @@ def compute_metadata(turns: list[Turn]) -> SessionMetadata:
         assistant_turns=len(assistant_turns),
         session_length_minutes=round(duration, 2),
     )
+
+
+INTERRUPTION_MARKER = "[Request interrupted by user"
+# Harness-injected user messages (notifications, command wrappers) — not human turns.
+HARNESS_RE = re.compile(r"^\s*(<(task-notification|command-name|local-command|system-reminder|bash-)|Caveat:)")
 
 
 def truncate_content(content: str, max_chars: int = 2000) -> str:
