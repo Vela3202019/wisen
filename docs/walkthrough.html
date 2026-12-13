@@ -144,9 +144,9 @@ footer{color:var(--muted);font-size:.84rem;border-top:1px solid var(--line);padd
 <div class="wrap">
 
 <header class="hero">
-  <span class="eyebrow">Target architecture · built on main today · replay after approval planned</span>
+  <span class="eyebrow">Target architecture · built on main today · whole-design evaluation planned</span>
   <h1>wisen</h1>
-  <p class="lede">A harness that learns from how I work with coding agents. Every night it reads the day's agent sessions and finds where the work was hard. By morning it proposes a small change to the instructions my agents read. I approve it from my phone, it lands as a git branch, and two weeks later wisen measures whether the change helped. The plan replaces that with code checks (see After merge).</p>
+  <p class="lede">A harness that learns from how I work with coding agents. Every night it reads the day's agent sessions and finds where the work was hard. By morning it proposes a small change to the instructions my agents read. I approve it from my phone, it lands as a git branch, a replay agent shows on the card whether the change helps, and after the merge code checks whether it held (see After merge).</p>
   <div class="arc"><span>observe</span><i>→</i><span>reflect</span><i>→</i><span>propose</span><i>→</i><span>approve</span><i>→</i><span>apply</span><i>→</i><span>measure</span><i>↺</i></div>
 </header>
 
@@ -223,10 +223,10 @@ footer{color:var(--muted);font-size:.84rem;border-top:1px solid var(--line);padd
 
 <section>
   <div class="sec-head"><span class="eyebrow">System design</span><h2>The core design in one graph</h2></div>
-  <p>The graph follows the data: sources, the Observer, the Synthesizer, the readers, and the evaluation. Green boxes are built on main. Yellow boxes are in progress. Grey boxes are planned.</p>
+  <p>The graph follows the data: sources, the Observer, the Synthesizer, the readers, and the evaluation. Green boxes are built on main. Grey boxes are planned.</p>
   <figure class="sysimg">
-    <div class="scroll"><img src="assets/system-design.svg" width="4884" height="1624" alt="The core system design in five frames. Sources: eight sources with one shape per turn. Observer: facts in code, judgment in the model, in full mode or search mode, saved as a daily observation. Synthesizer: one agent with history tools and instruction file tools, writing the Reflection fields and the harness proposals. Downstream: dashboard, chat and voice, then approval, branch, replay and, last, the planned code check: did it fix it. Evaluation: the two Observer modes compared, and an outcome test on a real past failure."></div>
-    <figcaption>The graph is wide. On a small screen, scroll sideways or open <a href="assets/system-design.svg">the image</a> on its own. Legend: green is on main, yellow is in progress, grey is planned.</figcaption>
+    <div class="scroll"><img src="assets/system-design.svg" width="4884" height="1624" alt="The core system design in five frames. Sources: eight sources with one shape per turn. Observer: facts in code, judgment in the model, in full mode or search mode, saved as a daily observation. Synthesizer: one agent with history tools and instruction file tools, writing the Reflection fields and the harness proposals. Downstream: dashboard, chat and voice, then approval, branch, replay, and last the code check: did it fix it. Evaluation: the two Observer modes compared, and an outcome test on a real past failure."></div>
+    <figcaption>The graph is wide. On a small screen, scroll sideways or open <a href="assets/system-design.svg">the image</a> on its own. Legend: green is on main, grey is planned.</figcaption>
   </figure>
 </section>
 
@@ -467,11 +467,11 @@ sequenceDiagram
   S->>L: decision (laptop polls)
   L->>L: re-check approval, path allow-list, file unchanged
   L->>L: branch wisen/gardener/{id}, one commit
-  Note over H,L: I merge when I choose
+  L->>L: replay agent: old vs the proposed harness, 5 runs each
+  L->>S: verdict on the card: better / worse / no change / could not test
+  Note over H,L: I merge or reject when I choose
   L->>S: merged (detected locally)
-  S->>L: 2 weeks later: measure job
-  L->>S: helped / no change / worse
-  Note over S,L: if worse: a revert proposal
+  Note over S,L: after the merge, code checks the nightly data: chain came back? rule strengthened? watched situations right or wrong
 </pre>
     <div class="cap">Approval is not authorization: the server authenticates whoever approves, and the laptop re-checks the stored decision and the allow-list before it writes anything. The commit is built in a temporary index with author, time and parent fixed by the approval, so a laptop that reconnects mid-apply makes the same commit and never a second branch.</div>
   </div>
@@ -483,29 +483,25 @@ stateDiagram-v2
   proposed --> rejected: I reject with a note
   proposed --> expired: 7 days, no decision
   proposed --> superseded: newer proposal, same file
-  approved --> applied: laptop commits wisen/gardener/id
+  approved --> replaying: laptop commits the branch, then replays it
+  replaying --> applied: verdict on the card
   approved --> failed: path refused or file changed
   applied --> merged: I merge the branch
   applied --> abandoned: branch deleted
-  merged --> measuring: 2 weeks after merge
-  measuring --> kept: helped or no change
-  measuring --> revert_proposed: worse
   rejected --> [*]
   expired --> [*]
   superseded --> [*]
   failed --> [*]
   abandoned --> [*]
-  kept --> [*]
-  revert_proposed --> [*]: the revert starts its own life
 </pre>
-    <div class="cap">The proposal state machine as built. The plan adds a <code>replaying</code> state after <code>approved</code> (see Replay after approval). One function moves a proposal: a compare-and-set update plus an audit row in the same transaction, so a stale or illegal move changes nothing. Every decision carries a request id, so approving on the phone and in Telegram records one decision. The laptop owns the git states; the server owns the decision states.</div>
+    <div class="cap">The proposal state machine as built. Approval commits the branch and starts a replay; the verdict is on the card before I merge. Old proposals keep the <code>measuring</code>, <code>kept</code> and <code>revert_proposed</code> states of the removed two-week check, and no new proposal reaches them. One function moves a proposal: a compare-and-set update plus an audit row in the same transaction, so a stale or illegal move changes nothing. Every decision carries a request id, so approving on the phone and in Telegram records one decision. The laptop owns the git states; the server owns the decision states.</div>
   </div>
 </section>
 
 <section>
-  <div class="sec-head"><span class="planned">Planned · not built</span><h2>Replay after approval</h2></div>
-  <p>The plan moves the replay to after approval. I approve a proposal. Code makes the branch and sets a new state, <code>replaying</code>. A replay job on the laptop starts a new Claude Agent SDK session with a replay skill. The agent picks the cases, rebuilds the moments, and runs the old and the proposed harness 5 times each. It writes a report. The card then shows a verdict: better, worse, no change, or could not test. I merge or reject. Each replay has a cap on its cost.</p>
-  <div class="notes"><div class="nt">Notes · replay after approval (planned)</div>
+  <div class="sec-head"><span class="eyebrow">Experimental</span><h2>Replay after approval</h2></div>
+  <p>I approve a proposal. The applier makes the branch and moves the proposal to <code>replaying</code>. A replay job starts a new Claude Agent SDK session with a replay skill. The agent picks the cases, rebuilds the moments, and runs the old and the proposed harness 5 times each. It writes a report, and the card shows a verdict: better, worse, no change, or could not test. I merge or reject. A cap bounds the cost (<code>[replay].max_runs</code>, default 50 = 5 runs × 2 arms × 5 cases), and the approval is the yes for that spend. A replay that fails, finds no case or is refused still ends in <code>applied</code> with a verdict, so it never strands the branch.</p>
+  <div class="notes"><div class="nt">Notes · replay after approval (built)</div>
     <b>Conclusion</b><span>After approval, a replay agent (a new SDK session with the replay skill) rebuilds the moments, runs the old and the proposed harness 5 times each, and shows the verdict on the card.</span>
     <b>Reason</b><span>A rule is good only if the agent behaves better with it and no worse elsewhere.</span>
     <b>Alternative</b><span>A fixed code pipeline. Or build the cases by hand with the replay kit, as today.</span>
@@ -645,7 +641,7 @@ sequenceDiagram
     <div class="cc"><span class="w">claim</span><b>Leases</b><p>A worker claims a job with an expiring lease and heartbeats to keep it. A dead or sleeping worker's lease expires and the job goes back to the queue.</p></div>
     <div class="cc"><span class="w">safety</span><b>Replay policy per step</b><p>Reads and model calls are safe to repeat. Side effects (create a branch, send a push) are not: an interrupted one fails the job for a human instead of running twice.</p></div>
     <div class="cc"><span class="w">pause</span><b>Waits</b><p>A job parks until an event arrives, for example waiting for my decision on a proposal, or for the laptop's result.</p></div>
-    <div class="cc"><span class="w">later</span><b>Timers</b><p>A job with <code>run_after</code> in the future: the 7-day proposal expiry and the measure job 2 weeks after merge. Wake-ups may repeat, so handlers are idempotent.</p></div>
+    <div class="cc"><span class="w">later</span><b>Timers</b><p>A job with <code>run_after</code> in the future: the daily synthesis at my chosen hour, and the grace period after an observe push. Wake-ups may repeat, so handlers are idempotent.</p></div>
     <div class="cc"><span class="w">dedupe</span><b>Request ids</b><p>Each request carries a unique id; the job row is its receipt. A resent request returns the existing job instead of starting a second one.</p></div>
   </div>
 <figure>
@@ -794,7 +790,7 @@ stateDiagram-v2
       <li>History through tools: the Synthesizer reads past Reflections when it needs them</li>
       <li>One agent that proposes edits to its operator's agent instructions, behind a human gate</li>
       <li>Correction moments mined from my own transcripts as an eval set</li>
-      <li>Counterfactual replay of every proposal (before approval today, after approval planned); after merge, code checks only (built)</li>
+      <li>Counterfactual replay of every approved proposal, 5 runs per arm, with the verdict on the card; after merge, code checks only</li>
       <li>Measuring the judge: alignment score against counted corrections</li>
       <li>Grep-first search: no vector index, so no second copy of the transcripts; search re-reads the originals at question time</li>
     </ul></div>
@@ -812,7 +808,7 @@ stateDiagram-v2
   </table></div>
 </section>
 
-<footer>Written from wisen's README, docs/plan/cloud-architecture.md, docs/plan/eval-loop.md, docs/gardener.md and the code on main as of 12 December 2026. Replay after approval and the outcome evaluation are planned, not built. The hill chart shows the intended shape, not measured data.</footer>
+<footer>Written from wisen's README, docs/plan/cloud-architecture.md, docs/plan/eval-loop.md, docs/gardener.md and the code on main as of 12 December 2026. The whole-design outcome evaluation is planned, not built. The hill chart shows the intended shape, not measured data.</footer>
 
 </div>
 
