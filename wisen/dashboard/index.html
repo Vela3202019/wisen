@@ -807,7 +807,7 @@ function render(l) {
     .map(h => h.needs_change
       ? `<li class="rec"><b>${esc(h.target)}</b>: ${esc(changeText(h))}<br><i style="color:var(--dim)">${esc(h.reason)}</i>${
           (h.evidence || []).map(e => `<br><i style="color:var(--dim)">${esc(e.date)}: “${esc(e.quote)}”</i>`).join("")}</li>`
-      : `<li class="rec"><b>no change</b>${h.friction ? `: ${esc(h.friction)}` : ""}<br><i style="color:var(--dim)">${esc(h.reason)}</i></li>`).join("");
+      : `<li class="rec"><b>no change</b>${h.about || h.friction ? `: ${esc(h.about || h.friction)}` : ""}<br><i style="color:var(--dim)">${esc(h.reason)}</i></li>`).join("");
   const loop =
     (l.yesterday_changes || []).map(ch => ch.happened
       ? `<li style="color:var(--aligned)">✓ ${esc(ch.change)}</li>`

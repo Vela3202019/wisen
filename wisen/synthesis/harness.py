@@ -1,10 +1,13 @@
 """
 The check of the Synthesizer's `harness_proposals` (plan step 9), and what becomes of the items that pass.
 
-The model writes one item for each friction it considered (wisen/synthesis/schema.py). Code checks each
-item that asks for a change, completely (Rule 2 of the harness design). An item that fails is dropped,
-counted by reason in the trace, and the Reflection still saves. No day count is made here: whether a
-friction is recurring or severe is the judgment of the model, stated in `reason`.
+The model writes one item for each friction of the day and each key moment that it considered
+(wisen/synthesis/schema.py). Code first checks the set, completely (Rule 2 of the harness design): every
+friction of the day has an item, and each item is about a friction of the day or a quote of a key moment.
+A set that fails is dropped whole and counted in the trace. Then code checks each item that asks for a
+change. An item that fails is dropped, counted by reason in the trace, and the Reflection still saves.
+No day count is made here: whether a friction recurs, and what it cost, is the judgment of the model,
+stated in `reason`.
 
   all "yes" items   the shape is complete for its target, and it has evidence: each quote is in a
                     quote of the day it names. For today, that is a key moment of the Observer or
@@ -70,10 +73,23 @@ def _shape_problem(item: HarnessProposal) -> str | None:
     return None if item.evidence else "no_evidence"
 
 
+def _set_problem(draft: ReflectionDraft, key_moments: list[KeyMoment]) -> str | None:
+    """The reason the set of items is not complete, or None. A friction that did not happen today
+    (status resolved) needs no item. An item is about a friction title, or about words of a key moment."""
+    titles = {even_out(f.title) for f in draft.frictions}
+    about = {even_out(h.about) for h in draft.harness_proposals}
+    if any(even_out(f.title) not in about for f in draft.frictions if f.status != "resolved"):
+        return "friction_without_item"
+    if any(even_out(h.about) not in titles and not any(quote_in_text(h.about, m.quote) for m in key_moments)
+           for h in draft.harness_proposals):
+        return "about_not_found"
+    return None
+
+
 def _normalized(item: HarnessProposal) -> HarnessProposal:
     """The item without the fields its target does not use, and with at most MAX_EVIDENCE quotes."""
     if not item.needs_change:
-        return HarnessProposal(friction=item.friction, needs_change=False, reason=item.reason)
+        return HarnessProposal(about=item.about, needs_change=False, reason=item.reason)
     item = item.model_copy(update={"evidence": item.evidence[:MAX_EVIDENCE]})
     if item.target == "file":
         return item.model_copy(update={"change": None})
@@ -89,6 +105,13 @@ async def check(draft: ReflectionDraft, key_moments: list[KeyMoment], store, fil
     from wisen.gardener import (
         loop,  # loop imports the replay runner; the checks need it only here
     )
+
+    if problem := _set_problem(draft, key_moments):
+        n = len(draft.harness_proposals)
+        return Checked(kept=[], drafts=[], counts={
+            "considered": n, "no_change": 0, "kept": {t: 0 for t in ("file", "owner", "model")},
+            "dropped": n, "dropped_by_reason": {problem: n}, "set_dropped": problem,
+            "file_items_without_chain": 0})
 
     today = [m.quote for m in key_moments] + _quotes(draft.model_dump(exclude={"harness_proposals"}))
     past: dict[str, list[str]] = {}
@@ -120,9 +143,9 @@ async def check(draft: ReflectionDraft, key_moments: list[KeyMoment], store, fil
             except DraftRefused as e:
                 dropped[e.code] += 1
                 continue
-            made.chain_id = by_title.get(even_out(item.friction))
+            made.chain_id = by_title.get(even_out(item.about))
             if made.chain_id is None:
-                dropped_chain += 1   # the item named no friction of today: the proposal has no chain to watch
+                dropped_chain += 1   # the item is not about a friction of today: the proposal has no chain to watch
             drafts.append(made)
             item = item.model_copy(update={"old_text": None, "new_text": None})
         kept.append(item)
@@ -132,6 +155,7 @@ async def check(draft: ReflectionDraft, key_moments: list[KeyMoment], store, fil
         "kept": {t: sum(h.needs_change and h.target == t for h in kept) for t in ("file", "owner", "model")},
         "dropped": sum(dropped.values()),
         "dropped_by_reason": dict(dropped),
+        "set_dropped": None,
         "file_items_without_chain": dropped_chain,
     }
     return Checked(kept=kept, drafts=drafts, counts=counts)

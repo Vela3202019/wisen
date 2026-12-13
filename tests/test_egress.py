@@ -65,13 +65,13 @@ def _reflection() -> dict:
         "alignment_score": 0.7,
         "alignment_label": "mild-friction",
         "harness_proposals": [
-            {"friction": "Two hooks", "needs_change": True, "reason": "It ran twice on three days.",
+            {"about": "Two hooks", "needs_change": True, "reason": "It ran twice on three days.",
              "target": "file", "target_file": "demo:CLAUDE.md", "scope_reason": "Every task here registers hooks.",
              "change": None, "evidence": [{"date": "2026-10-17", "quote": QUOTE}]},
-            {"friction": "Two hooks", "needs_change": True, "reason": "You start the agent before you read the log.",
+            {"about": "Two hooks", "needs_change": True, "reason": "You start the agent before you read the log.",
              "target": "owner", "target_file": None, "scope_reason": None, "change": "Read the hook log first.",
              "evidence": [{"date": "2026-10-16", "quote": QUOTE}]},
-            {"friction": "A slow build", "needs_change": False, "reason": "One-off.",
+            {"about": "A slow build", "needs_change": False, "reason": "One-off.",
              "target": None, "target_file": None, "scope_reason": None, "change": None, "evidence": []},
         ],
     }

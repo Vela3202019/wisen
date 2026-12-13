@@ -219,7 +219,7 @@ tool_seen: list[str] = []
 
 def home_edit(*evidence: dict) -> dict:
     """The Synthesizer's file proposal against the home file the laptops uploaded."""
-    return {"friction": "Test command guessed", "needs_change": True, "target": "file",
+    return {"about": "Test command guessed", "needs_change": True, "target": "file",
             "reason": "Agents keep guessing the test command.", "target_file": "home:.claude/CLAUDE.md",
             "scope_reason": "Every session in every project runs the tests.", "old_text": "- Be brief.\n",
             "new_text": "- Be brief.\n- Name the test command before running tests.\n", "evidence": list(evidence)}
@@ -236,8 +236,8 @@ async def synthesize(tools, context, model):
     return ReflectionDraft(
         date="", aha={"title": "Echoed context", "detail": context, "quote": "a quote", "evidence_turn_id": "t1"},
         frictions=[], core_questions=[], user_mood=MOOD, agent_mood=MOOD, topics=[], alignment_score=0.6,
-        harness_proposals=[home_edit({"date": DAY_BEFORE, "quote": "which test command?"},
-                                     {"date": DAY, "quote": RAW_A})]), {}
+        harness_proposals=[{**home_edit({"date": DAY_BEFORE, "quote": "which test command?"},
+                                        {"date": DAY, "quote": RAW_A}), "about": RAW_A}]), {}   # a key moment of the day
 
 
 agent._generate = generate
@@ -521,6 +521,7 @@ async def check_notes_during_run():
         asks = [ask for ask in ("rename the billing module", "cache the dashboard query") if ask in context]
         out.harness_proposals[0].reason = " / ".join(asks)
         out.harness_proposals[0].evidence[1].quote = asks[0]
+        out.harness_proposals[0].about = asks[0]
         return out, run
 
     agent._run_synthesizer = slow

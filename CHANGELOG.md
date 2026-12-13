@@ -25,6 +25,16 @@ All notable changes to wisen are recorded here. The format follows
   and counts the watched situations into the rule's card, which goes to the
   server as before. The checks and the pass answers stay on the laptop.
 
+### Changed
+
+- A harness proposal can start from a key moment, not only a friction: the
+  field `friction` of a `harness_proposals` item is now `about` (a friction
+  title or a quote from a key moment; stored Reflections that say `friction`
+  still read). The Synthesizer answers every friction of the day, and code
+  drops the whole set, counted in the trace as `set_dropped`, when a friction
+  has no item or an item is about neither a friction nor a key moment. Four
+  "prefer no change" cues in the prompt became one cost rule.
+
 ### Removed
 
 - `wisen eval weekly` (the weekly cumulative replay), `wisen eval field`,

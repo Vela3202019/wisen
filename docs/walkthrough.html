@@ -459,7 +459,7 @@ sequenceDiagram
   participant H as Me (phone)
   participant L as Laptop applier
   Y->>Y: read the day, past reflections, instruction files, past proposals
-  Y->>Y: harness_proposals: one item per friction
+  Y->>Y: harness_proposals: one item per friction and per key moment considered
   Y->>Y: code checks each file edit, then replays it against past cases
   Y->>S: ProposalPacket: diff, rationale, evidence, replay result
   S->>H: morning batch: "3 proposals waiting"
