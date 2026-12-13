@@ -389,7 +389,7 @@ def test_api_synthesis_needs_an_api_model():
     with _env(WISEN_SYNTH_MODEL="api", WISEN_MODEL="claude-sdk:sonnet"):
         assert not claude_cli.is_cli_model()
         try:
-            asyncio.run(agent.observe(IngestResult(), "2026-07-01", None, "claude-sdk:sonnet"))
+            asyncio.run(agent.observe(IngestResult(), "2026-07-01", None, "claude-sdk:sonnet", []))
             raise AssertionError("synth_model = api ran on the subscription")
         except PermanentFailure as e:
             assert 'synth_model = "api" needs an API model' in str(e), e
@@ -412,7 +412,7 @@ def test_many_accounts_refuse_the_subscription():
             assert "must not serve others" in line and "WISEN_SYNTH_MODEL=api" in line, line
             assert llm.subscription_refused([llm.DEFAULT_MODEL, "deepseek:deepseek-v4-flash"]) is None
             try:
-                asyncio.run(agent.observe(IngestResult(), "2026-07-01", None, llm.get_model()))
+                asyncio.run(agent.observe(IngestResult(), "2026-07-01", None, llm.get_model(), []))
                 raise AssertionError("synthesis ran on the subscription for two accounts")
             except PermanentFailure as e:
                 assert str(e) == line, e
@@ -424,7 +424,7 @@ def test_many_accounts_refuse_the_subscription():
         search_observer.TRACE_DIR = Path(tempfile.mkdtemp())
         try:
             assert llm.agent_model_name() == "claude-sdk:sonnet" and llm.model_problem() is None
-            assert asyncio.run(agent.observe(IngestResult(), "2026-07-01", None, llm.get_model())).topics_raw
+            assert asyncio.run(agent.observe(IngestResult(), "2026-07-01", None, llm.get_model(), [])).topics_raw
         finally:
             claude_cli.cli_problem, agent.run_structured, search_observer.TRACE_DIR = real_probe, real_run, real_dir
             llm.set_server_accounts(None)

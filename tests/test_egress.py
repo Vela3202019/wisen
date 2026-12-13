@@ -52,7 +52,9 @@ def _reflection() -> dict:
                 "quote": QUOTE, "evidence_turn_id": "t1"},
         "frictions": [{"kind": "config-conflict", "title": "Two hooks", "detail": "The hook ran twice.",
                        "quote": QUOTE, "evidence_turn_id": "t1", "status": "recurring",
-                       "recurring_days": ["2026-10-15", "2026-10-16"]}],
+                       "recurring_days": ["2026-10-15", "2026-10-16"],
+                       "friction_id": "2026-10-17-f1", "chain_id": "2026-10-15-f1",
+                       "continues_friction_id": "2026-10-16-f1", "continues_friction_quote": QUOTE}],
         "core_questions": [{"question": "Is the hook registered twice?", "why_now": "It ran twice again.",
                             "first_seen": "2026-10-15", "status": "continuing",
                             "quote": QUOTE, "evidence_turn_id": "t1"}],
@@ -376,6 +378,26 @@ def test_log_records_sends_without_content():
     print("✓ egress: log records each send (hash, size, fields) without content")
 
 
+def test_the_after_merge_card_leaves_as_code_made_text_and_nothing_else():
+    """The card of a merged rule: counts and dates in a line of text. Redaction and the cap apply, and a field
+    beyond the proposal id and the card is rejected."""
+    from wisen.packets import after_merge_packet
+    card = "Came up 6 times since the merge: right 4, wrong 2. No friction of its chain has come back since the merge."
+    packet = after_merge_packet("a" * 32, card, user="local")
+    assert packet["packet_type"] == "after_merge" and packet["card"] == card
+    egress.check(packet)
+    assert after_merge_packet("a" * 32, card, user="local")["packet_id"] == packet["packet_id"]   # stable, so it is not re-sent
+    leaked = after_merge_packet("a" * 32, f"mail {EMAIL} key {FAKE_KEY}", user="local")
+    assert EMAIL not in leaked["card"] and FAKE_KEY not in leaked["card"]
+    try:
+        egress.check({**packet, "question": "CANARY_BEHAVIOR_CHECK"})
+    except egress.EgressRejected as e:
+        assert "CANARY_BEHAVIOR_CHECK" not in str(e)
+    else:
+        raise AssertionError("an off-schema field left the machine")
+    print("✓ egress: the after-merge card is redacted, capped and has no other field")
+
+
 if __name__ == "__main__":
     test_no_marker_leaves()
     test_allow_listed_fields_round_trip()
@@ -388,6 +410,7 @@ if __name__ == "__main__":
     test_observation_and_usage_packets()
     test_packet_id_is_stable_content_hash()
     test_replay_verdict_leaves_as_counts()
+    test_the_after_merge_card_leaves_as_code_made_text_and_nothing_else()
     test_rejected_doc_is_skipped_without_its_text()
     test_log_records_sends_without_content()
     print("\nall egress tests passed")

@@ -195,7 +195,7 @@ def test_config_diff_is_cut():
 # ── how the Observer gets them ──
 
 def test_list_sessions_columns():
-    out = SearchTools(_day(), DATE, None).list_sessions().splitlines()
+    out = SearchTools(_day(), DATE, None, []).list_sessions().splitlines()
     assert len(out) == 3
     assert ("s1 claude-code wisen 09:00–09:20 typed=6 tools=3 rej=1 int=1 corr=1 fast=1 "
             "agent=2 len=24→11 hedge=3 model=- used=Bash:1,Edit:1,Skill:review:1 | ") in out[0]
@@ -208,7 +208,7 @@ def test_read_context_stats_and_config_diff():
         _, configs = _config_repo(tmp)
         day = _day()
         day.configs = configs
-        t = SearchTools(day, DATE, None)
+        t = SearchTools(day, DATE, None, [])
         stats = t.read_day_context("stats")
         assert "3 sessions (2 claude-code, 1 codex)" in stats and "rej 1" in stats and "int 1" in stats
         assert "tools: Bash 2, Edit 1" in stats and "skills: ship 2, review 1" in stats
@@ -223,12 +223,12 @@ def test_read_context_stats_and_config_diff():
             assert "stats" in str(e) and "config_diff" in str(e)
         else:
             raise AssertionError
-        assert "no config file was committed" in SearchTools(_day(), DATE, None).read_day_context("config_diff")
+        assert "no config file was committed" in SearchTools(_day(), DATE, None, []).read_day_context("config_diff")
     print("✓ search mode: read_day_context has stats and config_diff, and marks nothing as seen")
 
 
 def test_search_scope_tool_finds_tool_and_skill_calls():
-    t = SearchTools(_day(), DATE, None)
+    t = SearchTools(_day(), DATE, None, [])
     hits = t.search_turns("Skill:review", scope="tool")
     assert hits.count("\n") == 0 and "s1" in hits and "[tool calls] Edit, Bash, Skill:review" in hits, hits
     assert "no match" == t.search_turns("Skill:review")               # the default scope does not look at tool calls
@@ -238,18 +238,18 @@ def test_search_scope_tool_finds_tool_and_skill_calls():
 
 def test_full_mode_block_is_the_same_lines():
     result = _day()
-    context = agent._build_observer_context(result, DATE, None)
+    context = agent._build_observer_context(result, DATE, None, [])
     assert "## Session Facts" in context
-    lines = SearchTools(result, DATE, None).list_sessions().splitlines()
+    lines = SearchTools(result, DATE, None, []).list_sessions().splitlines()
     assert all(line in context for line in lines)
     assert context.index("## Chat Sessions") < context.index("## Session Facts") < context.index("## Git Commits")
-    assert "## Session Facts" not in agent._build_observer_context(IngestResult(), DATE, None)
+    assert "## Session Facts" not in agent._build_observer_context(IngestResult(), DATE, None, [])
     print("✓ full mode: one block with the same per-session lines list_sessions returns")
 
 
 def test_full_mode_block_is_in_every_chunk():
     result = _day()
-    plan = agent.plan_observer(result, DATE, None)
+    plan = agent.plan_observer(result, DATE, None, [])
     assert "## Session Facts" in plan.prompts[0]
     print("✓ full mode: the block is part of the prompt the budget counts")
 

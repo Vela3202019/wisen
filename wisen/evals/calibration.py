@@ -230,7 +230,7 @@ async def sample_turns(labels: Labels, dates: list[str], dataset: str, *, n: int
             print(f"  {day}: using the saved observation (same mode, model and prompt), no Observer run")
         else:
             history = await labels.store.list_reflections(limit=1, before=day)
-            observation = await observe(data, day, history[0] if history else None, model)
+            observation = await observe(data, day, history[0] if history else None, model, [])   # no merged rule to watch in a calibration run
             rerun_days.append(day)
             print(f"  {day}: no matching saved observation, ran the Observer")
         predictions = {c.turn_id: c.kind for c in observation.turn_corrections}
@@ -305,25 +305,6 @@ def calibration(rows: list[dict], kind: str) -> dict:
     for (key, value), group in groups.items():
         slices[key][value] = summary(group)
     return {"overall": summary(rows), "slices": dict(slices)}
-
-
-async def judge_drift(labels: Labels, dataset: str, rater: str, model: str, votes: int,
-                      baseline_version: str | None) -> dict:
-    current_version = await rejudge(labels, dataset, model, votes)
-    current = labels.comparisons("replay", dataset, rater, "judge", current_version)
-    baseline = (labels.comparisons("replay", dataset, rater, "judge", baseline_version)
-                if baseline_version else [])
-    if baseline_version:
-        matched = {row["id"] for row in current} & {row["id"] for row in baseline}
-        current = [row for row in current if row["id"] in matched]
-        baseline = [row for row in baseline if row["id"] in matched]
-    result = {"current_version": current_version, "current": calibration(current, "replay")}
-    if baseline_version:
-        old = calibration(baseline, "replay")
-        before, after = old["overall"]["kappa"], result["current"]["overall"]["kappa"]
-        result.update(baseline_version=baseline_version, baseline=old,
-                      kappa_change=after - before if before is not None and after is not None else None)
-    return result
 
 
 def failure_report(labels: Labels, dataset: str, rater: str, report: dict | None = None) -> dict:

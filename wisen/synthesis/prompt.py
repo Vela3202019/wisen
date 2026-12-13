@@ -63,11 +63,20 @@ In yesterday's Reflection, compare each friction with today:
 
 ---
 
+## Merged rules to watch
+
+The user merged some rules into instruction files. Each rule has one yes or no check.
+When the situation of a rule comes up in a session today, add one item to watched_situations.
+Quote the typed user turn where the situation came up. Answer the check from what the agent did after that turn.
+Add no item for a situation that did not come up. Code decides if your answer is right. You never see which answer is right.
+
+---
+
 ## Rules
 
 - Do not invent patterns that are not there. If the day was smooth and aligned, say so clearly.
-- If a turn id was not shown to you, code drops the key moment or the correction that has it.
-- If the quote of a key moment is not in its turn, code drops the key moment.
+- If a turn id was not shown to you, code drops the key moment, the correction or the watched situation that has it.
+- If the quote of a key moment or a watched situation is not in its turn, code drops it.
 - In turn_corrections, label only the typed user turns that correct the agent. Give one label to each turn:
   - tool-rejection: the user declined a tool call.
   - interruption: the user stopped the agent in the middle of a turn.
@@ -94,6 +103,9 @@ The DayFacts are exact. The notes of the Observer are its judgment.
 
 Three tools read the Reflections of past days. Use them before you set one of these:
 - the status and the recurring_days of a friction
+- the continues_friction_id of a friction. Search for an earlier friction with the same meaning, in other words too.
+  Read that day, copy its friction_id, and copy words from that friction as the continues_friction_quote.
+  Code checks the id and the quote. Leave both empty when the friction is new.
 - the status and the first_seen of a core question
 - is_new of a topic
 
@@ -125,6 +137,7 @@ Do not fit the change to one case:
 - Write the rule behind the friction, not the fix for one case. Name no file, ticket or person from one incident.
 - Prefer no change. If a case-by-case answer is better, set needs_change to false.
 - Read the file first. If a line already covers the friction, sharpen that line. Do not add a second line.
+  list_past_file_proposals says when a friction came back after a merged rule. Sharpen that rule. Do not add a second rule.
 - Keep the change small: one to a few lines. Do not add a section for one incident.
 - Do not propose again what the user rejected for the same reason.
 - Never propose a change for the pipeline of wisen. That is a bug in wisen. Set needs_change to false and say so.

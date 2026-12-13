@@ -374,7 +374,7 @@ footer{color:var(--muted);font-size:.84rem;border-top:1px solid var(--line);padd
   <p>In <b>full mode</b> the Observer gets the day's sessions in its context. A day can hold about 1 million tokens, which is too much for one call. A day over 150,000 tokens is split by whole session, observed in parts and merged. In <b>search mode</b> the sessions stay in memory. An agent explores them with four tools: <code>list_sessions</code>, <code>search_turns</code>, <code>read_session_turns</code> and <code>read_day_context</code>. A flag picks the mode. Both modes write the same <code>DayObservation</code>.</p>
   <p>wisen saves each day's observation in the local <code>observations</code> table, with the facts, the mode, the model and a hash of the prompt. The table exists so that calibration and replay can use the saved output. It never goes to the server by being saved.</p>
   <div class="notes"><div class="nt">Notes · Observer, two modes</div>
-    <b>Conclusion</b><span>Full mode (everything up front, in chunks over 150,000 tokens) and search mode (an agent with four tools). A flag picks one.</span>
+    <b>Conclusion</b><span>Full mode (everything up front, in chunks over 150,000 tokens) and search mode (an agent with five tools). A flag picks one.</span>
     <b>Reason</b><span>A heavy day does not fit one call. Search mode tests the idea of tools instead of context.</span>
     <b>Alternative</b><span>One mode only.</span>
     <b>Tradeoff</b><span>Two paths to maintain until the comparison picks one.</span>
@@ -549,10 +549,10 @@ clean_rate(config)  = same, over the clean set</div><p>Shown on the proposal, fo
   </div>
   <div class="rule">
     <div class="r1"><b>Before: accept rule, shown</b><span>Each proposal shows whether it meets the rule (replay rate up, clean rate not down): yes, no, or not enough cases to tell. I still decide.</span></div>
-    <div class="r2"><b>After, built today: field check</b><span>2 weeks after merge, before vs after: <b>helped</b> if corrections per 100 turns fall more than 5% and tokens per problem rise no more than 5%; <b>worse</b> if corrections rise more than 5% or tokens rise more than 10%; otherwise no change. <b>Planned:</b> three code checks replace this verdict, and these metrics stay only as an alarm (see After merge, below).</span></div>
-    <div class="r3"><b>Record</b><span>Kept or revert proposed, with the reason. Rejection notes and results feed the next Synthesizer run.</span></div>
+    <div class="r2"><b>After, built today: code checks</b><span>No model job runs after a merge. Three code checks read the nightly run's data: did a friction of the rule's chain come back, did a later proposal strengthen the rule, and how often did the watched situation pass or fail. The two-week metrics comparison is gone; corrections per 100 turns stay only as an alarm (see After merge, below).</span></div>
+    <div class="r3"><b>Record</b><span>The card of the merged rule. Nothing reverts by itself. Rejection notes and "came back after rule X" feed the next Synthesizer run.</span></div>
   </div>
-  <p class="note">Why both: daily field metrics are noisy because the work changes (a refactor day has more friction than a docs day). Replay holds the moments fixed and changes only the config, so it is the causal evidence; the field check confirms it held in real life. This pair is the built design. The plan keeps the replay before merge and replaces the field check, as the last part of this section describes.</p>
+  <p class="note">Why both: daily field metrics are noisy because the work changes (a refactor day has more friction than a docs day). Replay holds the moments fixed and changes only the config, so it is the causal evidence; the code checks after the merge show whether it held in real life, without a new model job, as the last part of this section describes.</p>
   <div class="plate">
     <svg class="chart" viewBox="0 0 760 270" role="img" aria-label="Illustrative chart: corrections per 100 turns falling across four merged config changes">
       <text class="ttl" x="20" y="22">Climbing the hill: corrections per 100 user turns</text>
@@ -579,21 +579,21 @@ clean_rate(config)  = same, over the clean set</div><p>Shown on the proposal, fo
     <b>Verification</b><span>The reward is fixed before any run. A judge model answers yes or no per line, with no score. Each version runs several times.</span>
     <b>Risk</b><span>The design overfits to one failure. Later files can leak into the frozen environment. The judge can be wrong, so check a sample of its answers by hand.</span>
   </div>
-  <h3>After merge: deterministic checks <span class="planned">Planned · not built</span></h3>
-  <p>None of this is built. The plan removes every model job after a merge. The weekly replay of merged rules goes away. The two-week field comparison stops being the verdict. Code checks data that the nightly run already writes. Each proposal comes from one friction, so code records that friction's chain when it creates the proposal.</p>
+  <h3>After merge: deterministic checks</h3>
+  <p>Built. Wisen runs no model job after a merge. The weekly replay of merged rules is removed. The two-week field comparison is no longer the verdict. Code checks data that the nightly run already writes. Each proposal comes from one friction, so code records that friction's chain when it creates the proposal.</p>
   <p>The nightly run writes two things. The Synthesizer gives each friction an id, and says whether it continues an earlier friction or is new. Code checks that the earlier id exists and that the quote is real. The Observer gets a list of merged rules to watch, each with the yes/no behavior check from the replay. When the situation comes up in a session, it records pass or fail with the turn id, and code checks the evidence.</p>
   <ol>
     <li><b>Did it come back?</b> A friction in the rule's chain shows up after the merge. Then the rule failed at least once.</li>
     <li><b>Was the rule strengthened?</b> A later proposal sharpens or replaces the rule. Then the loop reacted.</li>
     <li><b>Watched situations.</b> Code counts pass and fail since the merge. No linked friction and no watched situation means "not enough data", not "fixed".</li>
   </ol>
-  <p>The card shows "came up N times since the merge: right A, wrong B". It shows "not enough data yet" until the situation has come up 5 times. There is no fixed 2 weeks. If a rule fails, the Synthesizer sees "came back after rule X" in <code>list_past_file_proposals</code>, and sharpens rule X instead of adding a second rule. Nothing reverts by itself. The old two-week metrics stay only as an alarm if corrections clearly rise.</p>
-  <div class="notes"><div class="nt">Notes · after merge: deterministic checks (planned)</div>
+  <p>The card shows "came up N times since the merge: right A, wrong B". It shows "not enough data yet" until the situation has come up 5 times. There is no fixed 2 weeks. If a rule fails, the Synthesizer sees "came back after rule X" in <code>list_past_file_proposals</code>, and sharpens rule X instead of adding a second rule. Nothing reverts by itself. The old corrections metric stays only as an alarm line if corrections rise by more than 25%.</p>
+  <div class="notes"><div class="nt">Notes · after merge: deterministic checks</div>
     <b>Conclusion</b><span>After a rule merges, wisen runs no new model job. Code checks data the nightly run already writes: did a friction in the rule's chain come back, was the rule strengthened, and how often did the watched situation pass or fail.</span>
     <b>Reason</b><span>For one person, before/after metrics are too noisy, and many changes land at once. A replay every week costs model runs for little signal.</span>
-    <b>Alternative</b><span>The two-week metrics comparison, or a weekly replay of every merged rule.</span>
+    <b>Alternative</b><span>The two-week metrics comparison, or a weekly replay of every merged rule. Both were removed.</span>
     <b>Tradeoff</b><span>The checks rely on two model-made links (friction chains, watched situations), made during the nightly run.</span>
-    <b>Verification</b><span>Hand-label a sample of links and watched situations.</span>
+    <b>Verification</b><span>Code checks each link and each watched situation (the id, the turn and the quote). Hand-label a sample for meaning: not done yet.</span>
     <b>Risk</b><span>A wrong link makes a fixed rule look failed, or the opposite. A missed situation reads as "not enough data".</span>
   </div>
 </section>
@@ -794,7 +794,7 @@ stateDiagram-v2
       <li>History through tools: the Synthesizer reads past Reflections when it needs them</li>
       <li>One agent that proposes edits to its operator's agent instructions, behind a human gate</li>
       <li>Correction moments mined from my own transcripts as an eval set</li>
-      <li>Counterfactual replay of every proposal (before approval today, after approval planned); after merge, code checks only (planned)</li>
+      <li>Counterfactual replay of every proposal (before approval today, after approval planned); after merge, code checks only (built)</li>
       <li>Measuring the judge: alignment score against counted corrections</li>
       <li>Grep-first search: no vector index, so no second copy of the transcripts; search re-reads the originals at question time</li>
     </ul></div>

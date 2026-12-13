@@ -154,7 +154,8 @@ def reflection(date: str) -> dict:
                 "evidence_turn_id": "t1"},
         "frictions": [{"kind": "unclear-prompt", "title": "Test command guessed",
                        "detail": "agents guess the test command", "quote": "how do I run the tests?",
-                       "evidence_turn_id": "t1", "status": "new", "recurring_days": []}],
+                       "evidence_turn_id": "t1", "status": "new", "recurring_days": [],
+                       "friction_id": f"{date}-f1", "chain_id": f"{date}-f1"}],
         "harness_proposals": [],
         "topics": [], "user_mood": mood, "agent_mood": mood,
         "core_questions": [], "yesterday_changes": [],
@@ -233,7 +234,7 @@ async def garden(store, engine, day: str, items: list[dict] | None = None) -> di
     items = [{**i, "evidence": [{**EVIDENCE[0], "date": before}, {**EVIDENCE[1], "date": day}]}
              if i["evidence"] is EVIDENCE else i for i in items or []]
     draft = ReflectionDraft.model_validate({**reflection(day), "harness_proposals": items})
-    checked = await harness.check(draft, MOMENTS, store, LocalFiles(), day)
+    checked = await harness.check(draft, MOMENTS, store, LocalFiles(), day, {})
     await asyncio.to_thread(loop.record_metrics, store, day)
     replays = {d.target: await loop.replay_draft(d) for d in checked.drafts}
     ids = await asyncio.to_thread(loop.record_proposals, store, Proposals(store, engine.clock), checked.drafts,
@@ -584,49 +585,21 @@ def measure_transcripts() -> None:
         git(demo, "commit", "-q", "-m", f"feat: {name}", at=start + timedelta(minutes=20))
 
 
-async def check_measure_after_merge(store, engine, clock) -> None:
+async def check_merge_starts_no_job(store, engine, clock) -> None:
     proposals = Proposals(store, clock)
     (p,) = await proposals.list(states=("applied",))
     git(DEV / "demo", "merge", "-q", "--ff-only", f"wisen/gardener/{p.id}")
     measure_transcripts()
     await worker.tend(store, engine)
     assert (await proposals.get(p.id)).state == "merged"
-    (timer,) = _rows(store, "SELECT * FROM jobs WHERE request_id = ?", f"measure:{p.id}")
-    assert datetime.fromisoformat(timer["run_after"]) == clock.now + timedelta(days=14), dict(timer)
+    assert not _rows(store, "SELECT * FROM jobs WHERE request_id LIKE 'measure:%'")   # no timer, no model job
+    clock.now += timedelta(days=15)
     await drain(engine)
-    assert (await proposals.get(p.id)).state == "merged"  # not due yet
-    clock.now += timedelta(days=14, minutes=1)
-    await drain(engine)
-    assert (await proposals.get(p.id)).state == "kept"
-    (m,) = _rows(store, "SELECT * FROM proposal_measures WHERE proposal_id = ?", p.id)
-    result = json.loads(m["result"])
-    assert m["verdict"] == "helped", m["reason"]
-    assert result["before"]["corrections_per_100_turns"] == 30.0 and result["after"]["corrections_per_100_turns"] == 10.0
-    assert result["before"]["tokens_per_problem"] == 30_000 and result["after"]["tokens_per_problem"] == 20_000
-    assert "corrections per 100 user turns 30.0 → 10.0" in m["reason"], m["reason"]
-    assert "human-in-the-loop turns per PR n/a → n/a" in m["reason"], m["reason"]   # no PRs, only main
-    # The next night learns the outcome and its reason.
+    assert (await proposals.get(p.id)).state == "merged"                    # nothing moves it: no two-week verdict
+    assert not _rows(store, "SELECT * FROM proposal_measures WHERE proposal_id = ?", p.id)
     seen = await HarnessTools(LocalFiles(), store, None, set()).list_past_file_proposals(10)
-    assert "measured helped: corrections per 100 user turns 30.0 → 10.0" in seen, seen
-    print("✓ gardener: a merge sets a 2-week timer; the measure job records helped and keeps the change")
-
-
-async def check_worse_drafts_revert(store, engine, clock) -> None:
-    proposals = Proposals(store, clock)
-    (p,) = await proposals.list(states=("merged",))   # the home change
-    real = verification.field_check
-    verification.field_check = lambda *a: {
-        "verdict": "worse", "reason": "tokens per problem solved 100 → 150 (+50%)",
-        "before": {}, "after": {}}
-    try:
-        clock.now += timedelta(days=15)
-        await drain(engine)
-    finally:
-        verification.field_check = real
-    assert (await proposals.get(p.id)).state == "revert_proposed"
-    (revert,) = [r for r in await proposals.list(states=("proposed",)) if r.payload.get("reverts") == p.id]
-    assert "-- Run `make test`." in revert.payload["diff"] and "+50%" in revert.payload["rationale"]
-    print("✓ gardener: a worse measurement moves to revert_proposed and drafts the revert as a new proposal")
+    assert "merged " in seen and "measured" not in seen, seen
+    print("✓ gardener: a merge starts no timer and no job; the card is read from the nightly data")
 
 
 # ── push & create PR ──────────────────────────────────────────────────────────
@@ -858,7 +831,7 @@ async def check_one_proposal_per_file_per_run() -> None:
         file_item("links:CLAUDE.md", "A small demo app.\n", "A demo.\n"),
         file_item("links:CLAUDE.md", "# Demo\n", "# The demo\n")]})
     await store.upsert_reflection(reflection(DAY_BEFORE))
-    checked = await harness.check(draft, MOMENTS, store, LocalFiles({"links": DEV / "links"}), DAY)
+    checked = await harness.check(draft, MOMENTS, store, LocalFiles({"links": DEV / "links"}), DAY, {})
     assert [d.target for d in checked.drafts] == ["links:CLAUDE.md"], checked
     assert checked.counts["dropped_by_reason"] == {"file_has_open_proposal": 1}, checked.counts
     print("✓ gardener: one night proposes at most one change per file")
@@ -874,7 +847,7 @@ async def check_evidence_and_no_day_count() -> None:
 
     async def run(evidence: list[dict]):
         draft = ReflectionDraft.model_validate({**reflection(DAY), "harness_proposals": [edit(evidence)]})
-        return await harness.check(draft, MOMENTS, store, files, DAY)
+        return await harness.check(draft, MOMENTS, store, files, DAY, {})
 
     one_day = await run([{"date": DAY, "quote": "which test command?"}])        # one day, no second one needed
     assert len(one_day.drafts) == 1 and one_day.counts["dropped"] == 0, one_day.counts
@@ -934,18 +907,6 @@ async def check_past_proposals() -> None:
     (made,) = await proposals.list(states=("proposed",))
     assert made.target == "home:.claude/CLAUDE.md" and "+- Run tests with `make test`." in made.payload["diff"]
     print("✓ gardener: past proposals are read with their content and fate; the same change again is refused")
-
-
-def check_verdicts() -> None:
-    w = lambda c, t, h=None: {"corrections_per_100_turns": c, "tokens_per_problem": t,
-                              "friction_half_life_days": h, "hitl_turns_per_pr": 3}
-    assert verification.verdict(w(4, 100, 3), w(2, 100, 2))[0] == "helped"
-    assert verification.verdict(w(4, 100), w(4.1, 100))[0] == "no_change"   # within 5%
-    assert verification.verdict(w(4, 100), w(2, 120))[0] == "worse"         # tokens up 20%
-    assert verification.verdict(w(4, 100), w(5, 90))[0] == "worse"          # corrections up 25%
-    assert verification.verdict(w(4, 100, 2), w(2, 100, 3))[0] == "no_change"  # half-life went up
-    assert verification.verdict(w(None, None), w(2, 100))[0] == "no_change"
-    print("✓ verification: the field verdict follows the accept rule (corrections, half-life, tokens)")
 
 
 def check_allow_list() -> None:
@@ -1070,7 +1031,7 @@ async def check_a_subscription_alone_replays() -> None:
 
 async def check_with_server() -> None:
     world("paired")
-    store, engine, clock = _setup("paired")
+    store, engine, _ = _setup("paired")
     server_clock = Clock()
     mailbox = Mailbox(_TMP / "server.db", sender=None, clock=server_clock)
     mailbox.set_user("vela", "correct horse battery")
@@ -1110,30 +1071,22 @@ async def check_with_server() -> None:
         assert card["state"] == "applied" and card["publish"]["state"] == "succeeded", card
         assert card["pr_url"] == "https://github.com/example/demo/pull/1", card
         assert git(origin, "for-each-ref", "--format=%(refname)") == f"refs/heads/wisen/gardener/{demo}"
-        # The owner merges the pull request; the laptop hears it from gh; the
-        # server sets the measure timer.
+        # The owner merges the pull request; the laptop hears it from gh. No timer is set.
         git(DEV / "demo", "merge", "-q", "--ff-only", f"wisen/gardener/{demo}")
         prs_path = _TMP / "paired" / "prs.json"
         prs_path.write_text(json.dumps([{**pr, "state": "MERGED"} for pr in json.loads(prs_path.read_text())]))
         measure_transcripts()
         await worker.run(creds, store, http=http, once=True)
         assert (await mailbox.proposals("vela").get(demo)).state == "merged"
-        (timer,) = [j for j in _jobs(mailbox, "measure")]
-        assert timer.runner == "device" and datetime.fromisoformat(timer.run_after) == T0 + timedelta(days=14)
-        # Two weeks on, the server's timer hands the laptop a measure job.
-        server_clock.now = clock.now = T0 + timedelta(days=14, minutes=1)
-        await worker.run(creds, store, http=http, once=True)
-        await worker.run(creds, store, http=http, once=True)
-        assert (await mailbox.proposals("vela").get(demo)).state == "kept"
-        assert [j.state for j in _jobs(mailbox, "measure")] == ["succeeded"]
+        assert _jobs(mailbox, "measure") == []
         # The next morning's synthesis records the last two weeks of metrics, which sync up.
         await garden(store, engine, (T0 + timedelta(days=14)).date().isoformat())
         await worker.run(creds, store, http=http, once=True)
         hill = (await http.get("/api/timeline")).json()
         (change,) = hill["changes"]
-        assert change["target"] == "demo:CLAUDE.md" and change["verdict"] == "helped", change
+        assert change["target"] == "demo:CLAUDE.md" and change["verdict"] is None, change   # no field verdict any more
         assert any(d["problems_solved"] for d in hill["days"]), hill["days"]
-    print("✓ cloud: the batch arrives with the briefing; git states and the measure result reach the server")
+    print("✓ cloud: the batch arrives with the briefing; git states reach the server; a merge sets no measure job")
 
 
 def _jobs(mailbox: Mailbox, kind: str) -> list:
@@ -1147,7 +1100,6 @@ async def main():
     world("laptop")
     check_allow_list()
     check_run_from_subdirectory()
-    check_verdicts()
     await check_replay_before_proposal()
     await check_a_subscription_alone_replays()
     store, engine, clock = _setup("laptop")
@@ -1155,9 +1107,8 @@ async def main():
     await check_apply_exactly_once(store, engine, clock, made)
     await check_disallowed_refused(store, engine, clock)
     await check_rejection_reaches_next_run(store, engine, clock, made)
-    await check_measure_after_merge(store, engine, clock)
-    await check_home_repo(store, engine, clock)   # merged two weeks later, measured next
-    await check_worse_drafts_revert(store, engine, clock)
+    await check_merge_starts_no_job(store, engine, clock)
+    await check_home_repo(store, engine, clock)
     await check_publisher()
     world("metrics")
     check_problems_solved()

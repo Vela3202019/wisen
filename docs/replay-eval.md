@@ -49,15 +49,12 @@ For replay outputs, label only whether the behavior check failed, succeeded, or 
 
 Add `--failure` during labeling to record a known cause (agent/model, rule wording, judge error, replay environment). Reports separate agreement (κ), class precision/recall and confusion from the per-slice sample sizes and cluster-bootstrap intervals. Repeat ~20% a week later with `label-queue ... --round 2`, label with `--round 2`, and run `calibrate retest ... --kind turn` (or `replay`). Use a new dataset name if changing the sampled corpus.
 
-## Monitor retention and field exposure
+## After a rule merges
 
-**Being replaced (plan step 13, not built).** The weekly cumulative replay and the two-week field verdict below stay on `main` for now. Code checks over the nightly run's data replace them: a friction that comes back, a rule that a later proposal strengthens, and the pass and fail counts of watched situations. The field metrics stay only as an alarm.
+No model job runs after a merge. The weekly cumulative replay of merged rules (`wisen eval weekly`), the exposure recorder and the two-week field comparison are gone. Code checks data that the nightly run already writes (`wisen/gardener/after_merge.py`, [the card](gardener.md#after-the-merge)):
 
-On the laptop, schedule a weekly command with a unique output path. Add every earlier merged rule manifest via repeated `--retain` flags so cumulative replay includes their file changes; list the later manifest as the primary input. The report flags statistically supported regressions of prior gains and reports holdout transfer separately.
+- **Friction chains.** The Synthesizer says whether a friction continues an earlier one. Code checks the id and the quote. Each proposal records the chain of its friction when it is made. A friction of the chain after the merge means the rule failed at least once.
+- **Watched situations.** The Observer gets each merged rule with the yes or no behavior check that its replay locked. When the situation comes up, it records the turn and its answer. Code checks the turn and the quote, and counts right and wrong from the locked pass answer.
+- **Alarm.** The 7-day median of corrections per 100 turns is compared with the 7 days before the merge. The card shows a line only when it rose by more than 25%. This is not a verdict, and nothing is reverted by code.
 
-```sh
-wisen eval weekly manifest.json --out "weekly-$(date +%F).json" \
-  --retain earlier.json --dataset replay-v1 --baseline-version PREVIOUS_JUDGE_VERSION
-```
-
-The Claude plugin records the exact recognized rule-file blob at session startup for proposals already applied. Unobserved sessions and ambiguous blobs are not imputed. The field summary compares day −7…−1 to +7…+13 using GitHub's merge time where available and local Git evidence or detection time otherwise. It reports a difference-in-differences across enrolled project/branch cohorts that consistently did or did not receive the rule, using only matching detector-version records; a missing cell produces no estimate. Exposure is a file-at-startup proxy (not proof that the model followed the rule). Selection, task mix, model changes and lack of parallel trends can still confound the result. The field estimate never substitutes for the replay gate.
+The replay gate before a merge (`wisen eval paired --record-gate`) is unchanged.

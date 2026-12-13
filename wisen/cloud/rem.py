@@ -42,7 +42,7 @@ def merge_observations(notes: list[tuple[str, dict]]) -> DayObservation:
         return DayObservation.model_validate(notes[0][1])
     merged: dict = {}
     for name, field in DayObservation.model_fields.items():
-        if name == "turn_corrections":  # local-only; not part of CloudObservation
+        if name in ("turn_corrections", "watched_situations"):  # local-only; not part of CloudObservation
             continue
         if get_origin(field.annotation) is list:
             items = [item for _, note in notes for item in note[name]]

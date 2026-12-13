@@ -58,7 +58,7 @@ def test_git_commit_turns_have_no_address():
 def test_shown_ids_reads_the_prompt():
     result = _day()
     s = next(x for x in result.sessions if x.session_id == "a")
-    prompt = agent._observer_prompt(DATE, agent._build_observer_context(result, DATE, None))
+    prompt = agent._observer_prompt(DATE, agent._build_observer_context(result, DATE, None, []))
     shown = evidence.shown_ids(prompt)
     assert agent.turn_id(s, 2) in shown and agent.turn_id(s, 6) in shown
     assert agent.turn_id(s, 1) not in shown                            # an agent turn carries no id in full mode
@@ -91,7 +91,7 @@ def test_search_trace_counts_dropped_moments():
     from tests.test_claude_cli import _env, _no_config
     try:
         with _no_config(), _env(WISEN_SYNTH_MODEL=None):
-            obs = asyncio.run(search_observer.observe(_day(), DATE, None, "openai:x"))
+            obs = asyncio.run(search_observer.observe(_day(), DATE, None, "openai:x", []))
     finally:
         search_observer._run_sdk, search_observer.TRACE_DIR, search_observer.subscription_refused = saved
     (path,) = tmp.glob(f"{DATE}-*.json")
@@ -112,14 +112,15 @@ def test_full_mode_checks_and_traces():
     tmp = Path(tempfile.mkdtemp())
     agent._generate, search_observer.TRACE_DIR = generate, tmp
     try:
-        obs = asyncio.run(agent.observe(result, DATE, None, "m"))
+        obs = asyncio.run(agent.observe(result, DATE, None, "m", []))
     finally:
         agent._generate, search_observer.TRACE_DIR = saved
     # the third quote is real, but an agent turn has no id in the prompt, so it was never shown
     assert [m.quote for m in obs.key_moments] == ["No, wrong file"]
     (path,) = tmp.glob(f"{DATE}-*.json")
     trace = json.loads(path.read_text())
-    assert trace == {"date": DATE, "observer_mode": "full", "key_moments_dropped": 2, "key_moments_kept": 1}
+    assert trace == {"date": DATE, "observer_mode": "full", "key_moments_dropped": 2, "key_moments_kept": 1,
+                     "watched_situations_dropped": 0, "watched_situations_kept": 0}
     assert "wrong file" not in path.read_text().replace("key_moments", "")   # the trace holds no session text
     print("✓ full mode: checked against the ids in the prompt, count saved in a trace")
 
@@ -132,12 +133,12 @@ def test_chunk_part_checks_and_traces_each_part():
     async def generate(_system, _prompt, _schema, _model):
         return _obs((tid, "wrong file"), (tid, "never written"))
 
-    prompt = agent._observer_prompt(DATE, agent._build_observer_context(result, DATE, None))
+    prompt = agent._observer_prompt(DATE, agent._build_observer_context(result, DATE, None, []))
     saved = agent._generate, search_observer.TRACE_DIR
     tmp = Path(tempfile.mkdtemp())
     agent._generate, search_observer.TRACE_DIR = generate, tmp
     try:
-        obs = asyncio.run(agent.observe_part(prompt, "m", result, DATE, 2))
+        obs = asyncio.run(agent.observe_part(prompt, "m", result, DATE, 2, []))
     finally:
         agent._generate, search_observer.TRACE_DIR = saved
     assert len(obs.key_moments) == 1
@@ -168,12 +169,12 @@ def test_the_observer_no_longer_writes_the_two_removed_fields():
 
 
 def test_tools_have_one_name_each_everywhere():
-    names = {"list_sessions", "search_turns", "read_session_turns", "read_day_context"}
+    names = {"list_sessions", "search_turns", "read_session_turns", "read_day_context", "list_merged_rules_to_watch"}
     assert set(search_observer.TOOL_SPECS) == names
     text = search_observer.SYSTEM_PROMPT + json.dumps(search_observer.TOOL_SPECS)
     for old in ("read_turns", "read_context", "`search(", "search(query"):
         assert old not in text, old
-    print("✓ tools: the four readable names, no old name left in the prompt or the tool descriptions")
+    print("✓ tools: the five readable names, no old name left in the prompt or the tool descriptions")
 
 
 if __name__ == "__main__":

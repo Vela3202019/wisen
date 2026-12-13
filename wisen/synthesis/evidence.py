@@ -12,6 +12,15 @@ Whether the quote supports the claim is a meaning check and is not made here.
 
 The Reflection gets the same check one step later (`keep_verified_reflection`):
 every evidence field names one of today's key moments and quotes it.
+
+Two more checks, both complete, belong to the after-merge checks (plan step 13):
+
+  keep_verified_watched   a watched situation names a rule that the Observer was given to watch, a turn it
+                          was shown, and a quote that is in that turn.
+  chain_frictions         a friction that says it continues an earlier friction names an id that a past
+                          Reflection holds, and quotes that earlier friction. The link is the model's
+                          judgment of meaning. Code never links two frictions by words, and never invents a
+                          link: a link that fails the check is removed, and the friction starts its own chain.
 """
 import re
 
@@ -21,8 +30,10 @@ from wisen.synthesis import facts
 from wisen.synthesis.schema import (
     CoreQuestion,
     DayObservation,
+    Friction,
     KeyMoment,
     ReflectionDraft,
+    StoredFriction,
 )
 
 MAX_CORE_QUESTIONS = 2
@@ -31,7 +42,7 @@ _QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 _ID_MARKER = re.compile(r"\[user-turn-id (\w+)\]")
 
 
-def _even(text: str) -> str:
+def even_out(text: str) -> str:
     """Whitespace, curly quotes and letter case evened out."""
     return re.sub(r"\s+", " ", text.translate(_QUOTES)).strip().casefold()
 
@@ -39,11 +50,11 @@ def _even(text: str) -> str:
 def quote_in_text(quote: str, text: str) -> bool:
     """Is `quote` in `text`? A `…` in the quote skips text: each part between
     them must be found, in order."""
-    parts = [_even(p) for p in quote.split("…")]
+    parts = [even_out(p) for p in quote.split("…")]
     parts = [p for p in parts if p]
     if not parts:
         return False
-    text = _even(text)
+    text = even_out(text)
     at = 0
     for part in parts:
         found = text.find(part, at)
@@ -71,6 +82,23 @@ def keep_verified(observation: DayObservation, texts: dict[str, str], shown: set
             if m.turn_id in shown and m.turn_id in texts and quote_in_text(m.quote, texts[m.turn_id])]
     dropped = len(observation.key_moments) - len(kept)
     observation.key_moments = kept
+    return dropped
+
+
+def keep_verified_watched(observation: DayObservation, texts: dict[str, str], shown: set[str],
+                          watch_ids: set[str]) -> int:
+    """Drop the watched situations whose watch_id was not in the list given to the Observer, whose turn was
+    not shown to it, or whose quote is not in that turn. A turn counts once for one check. Returns how many
+    were dropped."""
+    kept, seen = [], set()
+    for w in observation.watched_situations:
+        key = (w.watch_id, w.turn_id)
+        if (key not in seen and w.watch_id in watch_ids and w.turn_id in shown and w.turn_id in texts
+                and quote_in_text(w.quote, texts[w.turn_id])):
+            kept.append(w)
+            seen.add(key)
+    dropped = len(observation.watched_situations) - len(kept)
+    observation.watched_situations = kept
     return dropped
 
 
@@ -112,3 +140,37 @@ def keep_verified_reflection(draft: ReflectionDraft, moments: list[KeyMoment]) -
     counts["frictions_kept"] = len(draft.frictions)
     counts["core_questions_kept"] = len(draft.core_questions)
     return counts
+
+
+def _earlier_text(friction: dict) -> list[str]:
+    return [friction.get(k) or "" for k in ("title", "detail", "quote")]
+
+
+async def chain_frictions(frictions: list[Friction], store, date: str) -> tuple[list[StoredFriction], dict]:
+    """Give each friction its id, `<date>-f<position>`, and its chain.
+
+    A friction that names an earlier friction joins that friction's chain when the earlier id is in a
+    Reflection before `date` and the quote is in that earlier friction's title, detail or quote. Otherwise
+    its link is removed and it starts its own chain. A valid link on a friction of status new makes the status
+    recurring: an earlier friction exists. Returns the stored frictions and the counts, for the trace."""
+    earlier = {f["friction_id"]: f
+               for doc in await store.list_reflections(before=date)
+               for f in doc.get("frictions") or [] if f.get("friction_id")}
+    out, linked, removed = [], 0, 0
+    for position, f in enumerate(frictions, 1):
+        friction_id = f"{date}-f{position}"
+        update = {"friction_id": friction_id, "chain_id": friction_id}
+        if f.continues_friction_id.strip():
+            found = earlier.get(f.continues_friction_id.strip())
+            if found and any(quote_in_text(f.continues_friction_quote, t) for t in _earlier_text(found)):
+                update.update(chain_id=found["chain_id"], continues_friction_id=found["friction_id"],
+                              status="recurring" if f.status == "new" else f.status)
+                linked += 1
+            else:
+                update.update(continues_friction_id="", continues_friction_quote="")
+                removed += 1
+        else:
+            update["continues_friction_quote"] = ""
+        out.append(StoredFriction(**{**f.model_dump(), **update}))
+    return out, {"links_kept": linked, "links_removed": removed,
+                 "chains_started": len(out) - linked}

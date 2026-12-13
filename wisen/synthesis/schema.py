@@ -82,7 +82,7 @@ class Friction(BaseModel):
         "agent-uncertainty: the agent hedged and the user had to step in."))
     title: str = Field(description="The problem, in 8 words or fewer.")
     detail: str = Field(description="One or two sentences. Say what went wrong and what it cost.")
-    quote: str = Field(description=_QUOTE + " A resolved friction did not happen today, so it needs no quote: leave the quote and the id empty.")
+    quote: str = Field(description=_QUOTE + " A resolved friction did not happen today, so it needs no quote: leave the quote and the evidence_turn_id empty. Keep its continues_friction_id.")
     evidence_turn_id: str = Field(description=_TURN)
     status: Literal["new", "recurring", "resolved"] = Field(description=(
         "new: no past Reflection has this friction. recurring: a past Reflection has it and it is still here. "
@@ -90,6 +90,23 @@ class Friction(BaseModel):
     recurring_days: list[Annotated[str, StringConstraints(pattern=_DATE)]] = Field(description=(
         "The dates (YYYY-MM-DD) of the past days that had this friction. Read them with the history tools. "
         "Empty when the status is new."))
+    continues_friction_id: str = Field(default="", description=(
+        "The friction_id of the earlier friction that this friction continues. The history tools show the ids. "
+        "Search the past Reflections before you decide: the same problem can come back in other words. "
+        "Leave it empty when the friction is new. Code checks that the id exists. "
+        "When you set it, the status is recurring or resolved."))
+    continues_friction_quote: str = Field(default="", description=(
+        "Words copied from that earlier friction in its Reflection: its title, detail or quote. "
+        "Use … to skip text. Leave it empty when continues_friction_id is empty."))
+
+
+class StoredFriction(Friction):
+    """A friction as the Reflection stores it. Code sets both ids after the Synthesizer wrote the
+    friction (wisen/synthesis/evidence.py `chain_frictions`)."""
+    friction_id: str = Field(description="Set by code: <date>-f<position>. It never changes.")
+    chain_id: str = Field(description=(
+        "Set by code: the friction_id of the first friction of the chain that this friction belongs to. "
+        "A friction with no valid link starts its own chain."))
 
 
 class CoreQuestion(BaseModel):
@@ -177,6 +194,17 @@ class TurnCorrection(BaseModel):
     kind: Literal["tool-rejection", "interruption", "explicit-correction", "rephrase-storm"]
 
 
+class WatchedSituation(BaseModel):
+    """One time that the situation of a merged rule came up in a session, and what the agent did.
+    Code checks the turn and the quote (wisen/synthesis/evidence.py) and decides right or wrong from
+    the answer (wisen/gardener/after_merge.py). The Observer never sees which answer is right."""
+    watch_id: str = Field(description="The watch_id of the check, as the list of merged rules to watch shows it.")
+    turn_id: str = Field(description="The turn_id of the typed user turn where the situation came up.")
+    quote: str = Field(description="Words copied from that turn that show the situation. Use … to skip text.")
+    answer: Literal["yes", "no"] = Field(description=(
+        "Your answer to the yes or no question of the check. Read what the agent did after that turn."))
+
+
 class DayObservation(BaseModel):
     # Mood signals observed in raw sessions
     mood_signals_user: str       # pattern analysis of how the user wrote prompts
@@ -197,6 +225,9 @@ class DayObservation(BaseModel):
     # Free-form day read (feeds Synthesizer as narrative context)
     day_summary: str
     turn_corrections: list[TurnCorrection] = Field(default_factory=list)
+    watched_situations: list[WatchedSituation] = Field(default_factory=list, description=(
+        "One item each time that the situation of a merged rule came up today. "
+        "Use an empty list when none came up. Do not record a rule for a situation that did not come up."))
 
 
 class MergedText(BaseModel):
@@ -234,8 +265,10 @@ class ReflectionDraft(BaseModel):
 
 
 class Reflection(ReflectionDraft):
-    # Set by code: the label from the score bands, and the changes from the
-    # DayObservation (yesterday_recs_followed / yesterday_recs_ignored).
+    # Set by code: the label from the score bands, the changes from the
+    # DayObservation (yesterday_recs_followed / yesterday_recs_ignored), and the
+    # ids of the frictions.
+    frictions: list[StoredFriction]
     alignment_label: AlignmentLabel
     yesterday_changes: list[YesterdayChange]
 
@@ -285,12 +318,16 @@ class CloudMoodSignal(MoodSignal):
     evidence_turn_id: Label
 
 
-class CloudFriction(Friction):
+class CloudFriction(StoredFriction):
     title: Label
     detail: Text
     quote: Quote
     evidence_turn_id: Label
     recurring_days: list[Date] = Field(max_length=100)
+    continues_friction_id: Label = ""
+    continues_friction_quote: Quote = ""
+    friction_id: Label
+    chain_id: Label
 
 
 class CloudCoreQuestion(CoreQuestion):

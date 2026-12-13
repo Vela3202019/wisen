@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from wisen.connectors.claude_code import _events_to_turns
-from wisen.evals import calibration, exposure, miner, protocol, replay, runner
+from wisen.evals import calibration, miner, protocol, replay, runner
 from wisen.evals.cases import Case, ContextTurn
 from wisen.evals.judge import prompt_version
 from wisen.evals.manifest import (
@@ -150,7 +150,7 @@ def _proposal(store, project, sha, before, after, proposal_id="proposal", at=NOW
         """, (proposal_id, store.user_id, git_dir, str(project), path, sha, sha, after, at.isoformat(), at.isoformat()))
 
 
-def test_freeze_gate_and_startup_exposure(tmp_path, monkeypatch):
+def test_freeze_and_gate(tmp_path, monkeypatch):
     from wisen.evals import cases
 
     store = SqliteStore(tmp_path / "wisen.db", "local")
@@ -169,32 +169,11 @@ def test_freeze_gate_and_startup_exposure(tmp_path, monkeypatch):
     assert frozen.current.project == {"CLAUDE.md": "old"} and frozen.proposed.blob == after
     report = asyncio.run(runner.run_manifest(frozen, k=1, run=fake_run))
     assert protocol.record_gate(store, frozen, report)["decision"] == "promote"
-    assert protocol.evidence(store, "proposal")["observational_field"] is None
-    assert exposure.record_start(store, {"source": "startup", "cwd": str(project), "session_id": "sample"}, NOW) == 1
-    with store.transaction() as conn:
-        row = conn.execute("SELECT exposed, detector FROM rule_exposures").fetchone()
-    assert row["exposed"] == 1 and row["detector"] == miner.detector_version()
     monkeypatch.setattr(applier.publisher, "pr_details", lambda *_: {
         "state": "MERGED", "mergedAt": "2026-07-10T11:00:00Z",
     })
     expected = datetime(2026, 7, 10, 11, tzinfo=UTC)
     assert applier._merged(Repo(project), applier.git_row(store, "proposal"), "fake-url") == (True, expected, "github")
-
-
-def test_exposure_uses_linked_worktree_instructions(tmp_path):
-    store = SqliteStore(tmp_path / "wisen.db", "local")
-    project, linked = tmp_path / "repo", tmp_path / "linked"
-    head = _git_setup(project, "without rule")
-    before = _git(project, "rev-parse", "HEAD:CLAUDE.md")
-    _git(project, "worktree", "add", "--detach", str(linked), head)
-    (linked / "CLAUDE.md").write_text("with rule")
-    after = _git(linked, "hash-object", "CLAUDE.md")
-    _proposal(store, project, head, before, after)
-    for name, cwd in (("main", project), ("linked", linked)):
-        assert exposure.record_start(store, {"source": "startup", "cwd": str(cwd), "session_id": name}, NOW) == 1
-    with store.transaction() as conn:
-        rows = conn.execute("SELECT session_id, exposed FROM rule_exposures").fetchall()
-    assert dict(rows) == {"main": 0, "linked": 1}
 
 
 def test_freeze_and_promotion_reject_standalone_agents_file(tmp_path):
@@ -274,7 +253,7 @@ def test_observer_turns_and_stratified_negatives(tmp_path, monkeypatch):
     for scorer in ("miner", "observer"):
         rows = labels.comparisons("turn", "turns", "owner", scorer, result[f"{scorer}_version"])
         assert calibration.calibration(rows, "turn")["overall"]["kappa"] == 1
-    observation = asyncio.run(agent.observe(asyncio.run(load(None)), session.date, None, "fake"))
+    observation = asyncio.run(agent.observe(asyncio.run(load(None)), session.date, None, "fake", []))
     assert "turn_corrections" not in observation_packet(observation, session.date)
 
 
@@ -349,55 +328,3 @@ def test_normalized_miner_does_not_count_pi_tool_output_as_user_turns():
     assert list(miner.normalized_predictions(session)) == [
         (0, None), (4, "rephrase-storm"), (5, "tool-rejection"),
     ]  # (4) is a follow-up to a typed turn 20s earlier, not to tool output
-
-
-def test_field_difference_in_differences_keeps_unknown_separate():
-    def row(cohort, days, exposed, corrections):
-        return {"cohort": cohort, "date": (NOW + timedelta(days=days)).date(),
-                "exposed": exposed, "turns": 100, "corrections": corrections}
-
-    rows = [row("treated", -2, False, 12), row("treated", 8, True, 5),
-            row("control", -2, False, 15), row("control", 8, False, 12),
-            row("unknown", 8, None, 1), row("mixed", -2, True, 4)]
-    result = exposure.difference_in_differences(rows, NOW)
-    assert result["difference_per_100"] == -4
-    assert result["unknown_sessions"] == 1 and result["excluded_cohorts"] == 1
-    assert exposure.difference_in_differences(rows[:2], NOW)["difference_per_100"] is None
-
-
-def test_retention_replays_prior_rules_and_separates_holdout(tmp_path):
-    store = SqliteStore(tmp_path / "wisen.db", "local")
-    first = manifest(case("previous", project=tmp_path), case("unseen", "holdout", project=tmp_path),
-                     proposal_id="first")
-    latest = manifest(case("new-task"), proposal_id="latest")
-    latest.proposed.project["CLAUDE.md"] = "overbroad replacement"
-    _proposal(store, tmp_path, SHA, "a", "b", "first", at=NOW - timedelta(days=7))
-    _proposal(store, tmp_path, SHA, "b", "c", "latest", at=NOW)
-    results = asyncio.run(protocol.retention(store, [first], latest, k=1, run=fake_run))
-    assert results[0]["rollback_recommended"]
-    assert results[0]["holdout_transfer"]["cases"] == {"holdout": 1}
-
-
-def test_retention_applies_all_merged_project_paths_and_home_changes(tmp_path):
-    project = tmp_path / "project"
-    store = SqliteStore(tmp_path / "wisen.db", "local")
-    first = manifest(case("first-case", project=project), proposal_id="first")
-    first.proposed.project["CLAUDE.md"] = "earliest project rule"
-    home = manifest(case("home-case", project=project), proposal_id="home")
-    home.proposed = ReplayFiles(config={"CLAUDE.md": "earlier home rule"})
-    latest = manifest(case("latest-case", project=project), proposal_id="latest")
-    latest.proposed = ReplayFiles(config={"CLAUDE.md": "stale snapshot", "rules/new.md": "latest rule"})
-    _proposal(store, project, SHA, "a", "b", "first", at=NOW - timedelta(days=2))
-    _proposal(store, tmp_path, SHA, "c", "d", "home", at=NOW - timedelta(days=1),
-              path=".claude/CLAUDE.md", git_dir="home-git")
-    _proposal(store, tmp_path, SHA, "e", "f", "latest", path=".claude/rules/new.md", git_dir="home-git")
-    seen = []
-
-    async def backend(item, variant, votes):
-        if item.id == "home-case":
-            seen.append((variant.config_files, variant.project_files))
-        return {"passed": True}
-
-    asyncio.run(protocol.retention(store, [home, first], latest, k=1, run=backend))
-    assert ({"CLAUDE.md": "earlier home rule", "rules/new.md": "latest rule"},
-            {"CLAUDE.md": "earliest project rule"}) in seen

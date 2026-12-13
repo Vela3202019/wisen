@@ -8,8 +8,8 @@ you merge yourself.
 This used to be a separate agent, the Gardener. It read only the recent
 frictions, so its edits fitted those frictions and nothing else. The
 Synthesizer sees the whole day and the past reflections, and one agent costs
-less than two. The word "Gardener" now names the part that applies and measures
-a proposal: `wisen gardener list`, the applier, and the `wisen/gardener/`
+less than two. The word "Gardener" now names the part that applies a
+proposal and checks it after the merge: `wisen gardener list`, the applier, and the `wisen/gardener/`
 branches.
 
 ## What the Synthesizer writes
@@ -36,7 +36,7 @@ The Synthesizer reads the files and the past proposals through three tools:
 |---|---|
 | `list_instruction_files_loaded` | The files each harness of the day's sessions reads, by project: Claude Code reads `CLAUDE.md`, Codex and opencode read `AGENTS.md`, plus skills. Missing files are marked. On the server, which holds no sessions, every uploaded file. |
 | `read_instruction_file` | The current text of one file. |
-| `list_past_file_proposals` | The past file proposals with what became of them: your rejection note, the merge date, the measured verdict, and the lines changed. |
+| `list_past_file_proposals` | The past file proposals with what became of them: your rejection note, the merge date, the days on which a friction of its chain came back after the merge, and the lines changed. |
 
 It also reads past reflections through `list_past_reflections`,
 `search_past_reflections` and `read_past_reflection`; owner and model changes
@@ -75,7 +75,7 @@ reflection has no old or new text.
 
 ## From proposal to branch
 
-The loop is propose, approve, apply as a branch, measure weeks later:
+The loop is propose, approve, apply as a branch, replay, then code checks after the merge:
 
 1. The synthesis job replays each passing edit against the cases mined from
    your history (when there are any), then records it as a proposal that
@@ -93,8 +93,43 @@ The loop is propose, approve, apply as a branch, measure weeks later:
    (title, rationale and evidence in the description), and the card shows the
    link. wisen never pushes to, or merges into, a default branch; merging is
    yours.
-5. Two weeks after a merge, the eval loop compares field metrics before and
-   after. A change that made things worse gets a revert proposal.
+5. After a merge, no model job runs. Code reads the nightly run's data and
+   writes a card (see [After the merge](#after-the-merge)).
+
+## After the merge
+
+Wisen sets no timer and starts no job when you merge a rule. Each night two
+model steps that run anyway write the data, and code reads it:
+
+- **Friction chains.** Every friction has an id (`<date>-f<position>`) and a
+  chain. When the Synthesizer writes a friction it searches the past
+  reflections and says which earlier friction it continues, with a quote of it,
+  or leaves it empty for a new one. Code checks that the id exists and that the
+  quote is in that friction, and removes a link that fails. Each proposal records
+  the chain of the friction it was made from.
+- **Watched situations.** The Observer is given the merged rules, each with the
+  yes or no behavior check that the rule's replay locked (full mode in its
+  prompt, search mode through `list_merged_rules_to_watch`). When the situation
+  comes up it records the turn, a quote and its answer. Code checks the turn
+  and the quote, and counts the answer as right or wrong with the locked pass
+  answer, which the Observer never sees. A rule whose replay locked no check is
+  not watched, and its card says so.
+
+Code runs three checks for each merged rule: a friction of its chain showed up
+after the merge (the rule failed at least once); a later proposal was made for
+the same chain (the loop reacted); and how often the watched situation came up,
+right and wrong. The card reads "Came up N times since the merge: right A,
+wrong B", or "Not enough data yet" until the situation has come up 5 times.
+There is no fixed period. No linked friction with no watched situation means
+"not enough data", never "fixed". The card shows an alarm line if corrections
+per 100 turns rose by more than 25% (7-day medians). It is not a verdict.
+
+If a friction comes back, `list_past_file_proposals` says so on the rule's
+line, and the Synthesizer sharpens that rule instead of adding a second one.
+Nothing is reverted automatically. The card is in `wisen gardener list` and, with
+a server, in the dashboard's change log. Old stored frictions got an id and a
+chain of their own in a store migration (the database was copied first); no link
+was invented for them.
 
 ## The replay
 

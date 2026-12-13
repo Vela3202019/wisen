@@ -59,8 +59,8 @@ characters, summaries at 1,000).
   hold the reason, the target file and short quotes, never the edit's text);
   file proposals (target file, diff, rationale, short quotes; a diff that would need
   redacting or cutting is not sent at all); what became of each approved
-  proposal (its branch name, replaying / applied / merged / measured, the replay's verdict
-  with counts of passes per case, and the measured numbers; never the replay's
+  proposal (its branch name, replaying / applied / merged, the replay's verdict
+  with counts of passes per case, and the after-merge card, a line of counts and dates that code writes; never the replay's
   questions or notes, which stay in `~/.wisen/replays/`); one row of numbers per day for the verification loop (user turns,
   corrections, tokens, problems solved; no text); the subscription usage
   percentages and reset times, sent each pass (never the token); and job

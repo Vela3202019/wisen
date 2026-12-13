@@ -289,7 +289,7 @@
                 "scale": 1,
                 "flipX": false,
                 "flipY": false,
-                "color": "grey",
+                "color": "green",
                 "labelColor": "black",
                 "fill": "solid",
                 "size": "s",

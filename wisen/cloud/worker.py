@@ -56,6 +56,7 @@ from wisen.egress import EgressRejected
 from wisen.jobs import LEASE, JobEngine, get_engine, ts
 from wisen.packets import (
     MAX_SNAPSHOT,
+    after_merge_packet,
     answer_packet,
     config_snapshot_packet,
     job_status_packet,
@@ -179,6 +180,17 @@ def _updates(store: SqliteStore) -> list[dict]:
     return updates
 
 
+def _cards(store: SqliteStore) -> dict[str, str]:
+    """The card text of each merged rule whose proposal was uploaded: it is read from the nightly data every time,
+    and a card that did not change is not sent again (its packet id is the same)."""
+    from wisen.gardener import after_merge
+
+    with closing(store._connect()) as conn:
+        local = {r["key"].removeprefix("local:proposal:") for r in conn.execute(
+            "SELECT key FROM cloud_state WHERE user_id = ? AND key LIKE 'local:proposal:%'", (store.user_id,))}
+    return {pid: text for pid, text in after_merge.cards(store).items() if pid not in local}
+
+
 def _metrics(store: SqliteStore) -> list[dict]:
     with closing(store._connect()) as conn:
         return [json.loads(r["doc"]) for r in conn.execute(
@@ -213,6 +225,9 @@ async def sync_up(client: CloudClient, store: SqliteStore) -> int:
         sent += await _upload(client, store, key, lambda u=u: proposal_update_packet(u, **who))
         if await asyncio.to_thread(_get, store, key) is None:
             stuck.add(u["proposal_id"])
+    for proposal_id, card in (await asyncio.to_thread(_cards, store)).items():
+        sent += await _upload(client, store, f"sent:after_merge:{proposal_id}",
+                              lambda proposal_id=proposal_id, card=card: after_merge_packet(proposal_id, card, **who))
     for doc in await asyncio.to_thread(_metrics, store):
         sent += await _upload(client, store, f"sent:metrics:{doc['date']}", lambda doc=doc: metrics_packet(
             doc, **who))
@@ -375,7 +390,8 @@ async def observe_day(client: CloudClient, store: SqliteStore, day: str, force: 
     # does not cost a model call every pass.
     await asyncio.to_thread(_set, store, f"observed_at:{day}", ts(datetime.now(UTC)))
     yesterday = await agent.load_yesterday(day)
-    observation = await agent.observe(await ingest_all(day), day, yesterday, get_model())
+    # No merged rules to watch here: this Observer's notes go to the server and nothing is saved on this laptop.
+    observation = await agent.observe(await ingest_all(day), day, yesterday, get_model(), [])
     # The verification numbers read transcripts, so they are counted here too.
     await asyncio.to_thread(record_metrics, store, day)
     await client.send_packet(observation_packet(observation, day, user=client.creds.user_id,
@@ -414,7 +430,8 @@ def _record_drafted(store: SqliteStore, proposal_id: str, proposal: dict) -> Non
     with store.transaction() as conn:
         if conn.execute("SELECT 1 FROM proposals WHERE user_id = ? AND id = ?", (store.user_id, proposal_id)).fetchone():
             return
-        payload = {k: proposal[k] for k in ("diff", "rationale", "evidence", "batch", "base_blob") if k in proposal}
+        payload = {k: proposal[k] for k in ("diff", "rationale", "evidence", "batch", "base_blob", "chain_id")
+                   if k in proposal}
         Proposals(store).create_in(conn, proposal["target"], {**payload, "origin": "server"}, f"server:{proposal_id}",
                                    "server", None, proposal_id, expiry_timer=False)
         conn.execute("INSERT INTO cloud_state (user_id, key, value, at) VALUES (?, ?, ?, ?) "
@@ -473,19 +490,6 @@ async def _synthesize(client: CloudClient, store: SqliteStore, args: dict) -> di
     return None
 
 
-async def _measure(client: CloudClient, store: SqliteStore, args: dict) -> None:
-    """The server's timer for a merged proposal. The laptop set the same
-    timer when it saw the merge (request id measure:<id>), so this runs that
-    one job, or finds it done."""
-    engine = get_engine()
-    pid = args["proposal_id"]
-    job = await engine.enqueue("measure-proposal", {"proposal_id": pid}, request_id=f"measure:{pid}")
-    job = await engine.run_until_done(job.id)
-    if job.state != "succeeded":
-        raise MeasureFailed(job.error)
-    await sync_up(client, store)
-
-
 async def _publish(client: CloudClient, store: SqliteStore, args: dict) -> dict:
     """The owner's "Push & create PR": push the applied branch and open its
     pull request here, where the repo and the gh login are. The link goes
@@ -521,7 +525,7 @@ async def _answer(client: CloudClient, store: SqliteStore, args: dict) -> None:
                                            device_id=client.creds.device_id))
 
 
-HANDLERS = {"synthesize": _synthesize, "measure": _measure, "publish": _publish, "observe": _observe,
+HANDLERS = {"synthesize": _synthesize, "publish": _publish, "observe": _observe,
             "ask": _answer, "search": _answer}
 
 

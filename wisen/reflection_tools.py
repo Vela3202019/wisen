@@ -9,7 +9,8 @@ read and format it, no model is involved:
 
   list_past_reflections(before_date, limit)
       one line per past day, newest first: date, alignment score and label, the
-      two mood labels, the aha title, the friction titles with their status, topics
+      two mood labels, the aha title, the friction titles with their status and
+      friction_id, topics
   search_past_reflections(text)
       one line per field that contains `text`, newest first, up to HIT_CAP:
       date, field path, a snippet around the match
@@ -59,7 +60,8 @@ def _leaves(value, path: str):
 
 
 def _day_line(d: dict) -> str:
-    frictions = " / ".join(f"{f['title']} ({f['status']})" for f in d.get("frictions") or []) or "none"
+    frictions = " / ".join(f"{f['title']} ({f['status']}, {f.get('friction_id')})"
+                           for f in d.get("frictions") or []) or "none"
     return (f"{d['date']} {d.get('alignment_score')} {d.get('alignment_label')} | "
             f"moods: you {(d.get('user_mood') or {}).get('label')}, agent {(d.get('agent_mood') or {}).get('label')} | "
             f"aha: {(d.get('aha') or {}).get('title', 'none')} | frictions: {frictions} | "
@@ -162,7 +164,7 @@ def tool_specs(limited: bool) -> dict:
     return {
         "list_past_reflections": (
             ("One line per past day, newest first. Each line holds: date, alignment score and label, "
-             "the two mood labels, aha title, friction titles with status, topics." + cap), {
+             "the two mood labels, aha title, friction titles with status and friction_id, topics." + cap), {
                 "type": "object", "properties": {
                     "before_date": {"type": "string", "description":
                                     "YYYY-MM-DD: only days strictly earlier" + ("" if limited else "; leave out for the latest days")},

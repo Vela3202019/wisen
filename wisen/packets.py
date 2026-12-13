@@ -12,6 +12,8 @@ models on receipt, so the schema is the privacy boundary at both ends.
   proposal_update  a git state the laptop decided for a proposal (replaying,
                applied, merged, measured, …), with its branch, the replay's
                verdict as counts, and measured numbers
+  after_merge  the card text of a merged rule: how often its situation came up since the merge, right and wrong
+               (wisen/gardener/after_merge.py). Counts and dates only, made by code
   metrics      one day's verification-loop numbers (no text)
   job_status   how a device job ended: state, timings, error class (and, for
                a publish job, the pull request it opened)
@@ -251,6 +253,13 @@ class CloudReplay(BaseModel):
     runs_used: int
 
 
+class CloudAfterMerge(BaseModel):
+    """The card of a merged rule (wisen/gardener/after_merge.py `card`). Code writes the text from counts and
+    dates. It holds no text of the owner's sessions. The latest packet of a proposal replaces the one before."""
+    proposal_id: HexId
+    card: Text
+
+
 class ProposalUpdate(BaseModel):
     """A move the laptop is the authority for (cloud-architecture §6.1)."""
     proposal_id: HexId
@@ -266,6 +275,10 @@ class ProposalUpdate(BaseModel):
 
 class ProposalUpdatePacket(ProposalUpdate, Envelope):
     packet_type: Literal["proposal_update"]
+
+
+class AfterMergePacket(CloudAfterMerge, Envelope):
+    packet_type: Literal["after_merge"]
 
 
 class Detections(BaseModel):
@@ -330,6 +343,7 @@ PACKETS: dict[str, type[BaseModel]] = {
     "usage": UsagePacket,
     "proposal": ProposalPacket,
     "proposal_update": ProposalUpdatePacket,
+    "after_merge": AfterMergePacket,
     "metrics": MetricsPacket,
     "job_status": JobStatusPacket,
     "answer": AnswerPacket,
@@ -377,7 +391,7 @@ def result_packet(doc: dict, *, user: str | None = None, device_id: str | None =
 
 def observation_packet(observation: DayObservation, date: str, *, user: str | None = None,
                        device_id: str | None = None) -> dict:
-    content = {"date": date, **observation.model_dump(mode="json", exclude={"turn_corrections"})}
+    content = {"date": date, **observation.model_dump(mode="json", exclude={"turn_corrections", "watched_situations"})}
     return _packet("observation", validate(CloudObservation, content, "observation packet", extra="forbid"),
                    user, device_id)
 
@@ -405,6 +419,11 @@ def proposal_packet(proposal_id: str, target: str, payload: dict, expires_at: st
 def proposal_update_packet(update: dict, *, user: str | None = None, device_id: str | None = None) -> dict:
     return _packet("proposal_update", validate(ProposalUpdate, update, "proposal update packet", extra="forbid"),
                    user, device_id)
+
+
+def after_merge_packet(proposal_id: str, card: str, *, user: str | None = None, device_id: str | None = None) -> dict:
+    content = {"proposal_id": proposal_id, "card": card}
+    return _packet("after_merge", validate(CloudAfterMerge, content, "after merge packet", extra="forbid"), user, device_id)
 
 
 def metrics_packet(doc: dict, *, user: str | None = None, device_id: str | None = None) -> dict:

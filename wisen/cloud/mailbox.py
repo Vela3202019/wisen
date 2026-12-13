@@ -46,7 +46,6 @@ from pydantic import BaseModel
 from wisen.cloud import auth
 from wisen.cloud.push import Gone, PushSender
 from wisen.cloud.telegram import QUESTION_FAILED, TelegramApi, proposal_message
-from wisen.gardener.applier import MEASURE_AFTER
 from wisen.gardener.targets import HOME, SnapshotFiles
 from wisen.jobs import Job, JobContext, JobEngine, insert_job, ts
 from wisen.packets import ResultPacket, content_id, result_packet
@@ -67,10 +66,10 @@ SEEN_EVERY = timedelta(minutes=1)  # how often a device's last_seen_at is rewrit
 POLL_RECHECK = 2.0  # seconds; a long poll rechecks at least this often (timers come due without a signal)
 # What a device may upload into the mailbox; stage B adds what the server's
 # REM side reads. Job status arrives only as the end of a device job.
-ACCEPTED = ("result", "usage", "proposal", "proposal_update", "metrics", "answer")
+ACCEPTED = ("result", "usage", "proposal", "proposal_update", "after_merge", "metrics", "answer")
 STAGE_B = ("observation", "config_snapshot")
 # ask and search answer a question asked in Telegram (wisen/cloud/telegram.py).
-DEVICE_KINDS = ("synthesize", "measure", "publish", "observe", "ask", "search")
+DEVICE_KINDS = ("synthesize", "publish", "observe", "ask", "search")
 STAGES = ("a", "b")
 # Stage B: how long the day's synthesis waits for a laptop to send fresh
 # notes before it runs on what is already uploaded (a sleeping laptop never
@@ -167,6 +166,13 @@ MIGRATIONS = [
     lambda conn: _convert_results(conn),
     # 5: `recommendations` become `harness_proposals`, in the stored reflections and result packets.
     lambda conn: _convert_results(conn),
+    # 6: every friction gets an id and a chain of its own, in the stored reflections and result packets.
+    lambda conn: _convert_results(conn),
+    # 7: the two-week measure job is gone (plan step 13): a measure job still waiting ends as skipped.
+    """
+    UPDATE jobs SET state = 'succeeded', result = '{"skipped": "the measure job was removed"}'
+        WHERE kind IN ('measure', 'measure-proposal') AND state IN ('queued', 'waiting');
+    """,
 ]
 
 
@@ -483,7 +489,8 @@ class Mailbox:
 
     def _store_packet(self, user_id: str, device_id: str, packet: BaseModel) -> bool:
         key = {"result": lambda: packet.date, "usage": lambda: "latest", "proposal": lambda: packet.proposal_id,
-               "proposal_update": lambda: packet.request_id, "metrics": lambda: packet.date,
+               "proposal_update": lambda: packet.request_id, "after_merge": lambda: packet.proposal_id,
+               "metrics": lambda: packet.date,
                # one per laptop: several laptops' notes on a day merge into one reflection
                "observation": lambda: f"{packet.date}:{device_id}",
                "config_snapshot": lambda: f"{device_id}:{packet.target}",
@@ -577,8 +584,8 @@ class Mailbox:
 
     def _record_update(self, conn: sqlite3.Connection, user_id: str, device_id: str, packet: BaseModel,
                        now: datetime) -> None:
-        """A git state the laptop decided. A merge sets the measure timer: a
-        device job, due 2 weeks after the merge."""
+        """A git state the laptop decided. A merge sets no timer: the checks of a merged rule run on the laptop
+        from the nightly data."""
         try:
             self.proposals(user_id).transition_in(conn, packet.proposal_id, packet.from_state, packet.to_state,
                                                   packet.request_id, _owner(device_id), packet.note)
@@ -591,12 +598,7 @@ class Mailbox:
                 "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (proposal_id) DO NOTHING",
                 (packet.proposal_id, user_id, packet.measure.verdict, packet.note or "",
                  packet.measure.model_dump_json(), packet.at))
-        if packet.to_state == "merged":
-            at = datetime.fromisoformat(packet.at)
-            insert_job(conn, user_id, "measure", {"proposal_id": packet.proposal_id},
-                       request_id=f"measure:{packet.proposal_id}", run_after=at + MEASURE_AFTER, max_attempts=3,
-                       now=now, runner="device")
-        elif packet.to_state in ("failed", "kept", "revert_proposed"):
+        if packet.to_state in ("failed", "kept", "revert_proposed"):
             title = {"failed": "Proposal not applied", "kept": "Change kept",
                      "revert_proposed": "Change made things worse"}[packet.to_state]
             self._queue_push(conn, user_id, f"update:{packet.request_id}", now, title=title,
@@ -752,7 +754,7 @@ class Mailbox:
                 f"({', '.join('?' * len(proposal_ids))}) AND json_extract(payload, '$.device_id') IS NOT NULL",
                 (user_id, *proposal_ids)).fetchall()
         return {r["id"]: {"target": r["target"], **{k: v for k, v in json.loads(r["payload"]).items() if k in (
-            "diff", "rationale", "evidence", "batch", "base_blob", "device_id")}} for r in rows}
+            "diff", "rationale", "evidence", "batch", "base_blob", "device_id", "chain_id")}} for r in rows}
 
     def previous_reflection(self, user_id: str, day: str) -> dict | None:
         """The latest reflection before `day`: the baseline a laptop's
@@ -769,7 +771,7 @@ class Mailbox:
         """Per proposal, for the dashboard's change log: the decision (with
         its note and who made it), the latest outcome after it (failed
         with its reason, merged, kept, …), and the replay agent's verdict
-        and counts once it has one."""
+        and counts once it has one, and the card of a merged rule."""
         details: dict[str, dict] = {}
         with closing(self._db._connect()) as conn:
             rows = conn.execute("SELECT proposal_id, to_state, note, at, actor FROM proposal_events "
@@ -783,6 +785,8 @@ class Mailbox:
             for u in self.packets(user_id, "proposal_update", 5000):
                 if u.get("replay"):
                     details.setdefault(u["proposal_id"], {"decision": None, "outcome": None})["replay"] = u["replay"]
+            for a in self.packets(user_id, "after_merge", 5000):   # the latest card of a merged rule
+                details.setdefault(a["proposal_id"], {"decision": None, "outcome": None})["after_merge"] = a["card"]
             for r in conn.execute("SELECT key, at FROM cloud_state WHERE user_id = ? "
                                   "AND key LIKE 'dashboard:closed:%'", (user_id,)):
                 d = details.setdefault(r["key"].removeprefix("dashboard:closed:"),

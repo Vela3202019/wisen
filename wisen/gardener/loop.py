@@ -1,11 +1,10 @@
 """
 The proposal loop as durable jobs on the laptop (wisen/jobs.py). The Synthesizer writes the proposals
 (wisen/synthesis/harness.py checks them, wisen/synthesis/job.py runs the steps that record them); this
-file replays each draft, records it as a proposal, and carries a proposal from decision to measurement:
+file replays each draft, records it as a proposal, and carries a proposal from decision to merge. After the merge no job runs: wisen/gardener/after_merge.py reads
+the nightly run's data:
 
   apply-proposal    apply:<proposal>:<approval> an approval: the branch (wisen/gardener/applier.py)
-  measure-proposal  measure:<proposal>        2 weeks after merge: the field check; "worse"
-                                              drafts a revert proposal
   expire-proposal   expire-proposal:<proposal>  7 days unanswered (wisen/proposals.py)
 
 `on_decided` is how a decision (from the server's feed, the CLI, or an
@@ -15,7 +14,7 @@ import asyncio
 import hashlib
 import json
 from contextlib import closing
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 from wisen import config
@@ -24,9 +23,8 @@ from wisen.evals.cases import Case, load_cases
 from wisen.evals.manifest import require_claude_target
 from wisen.gardener import applier
 from wisen.gardener.drafts import Draft, change_lines
-from wisen.gardener.git import GitError, one_file_diff
 from wisen.gardener.targets import Refused, Target, resolve
-from wisen.jobs import JobContext, JobEngine, ts
+from wisen.jobs import JobContext, JobEngine
 from wisen.llm import agent_model_name
 from wisen.proposals import Proposals, expire_proposal_job
 from wisen.replay.job import HANDLERS as replay_handlers
@@ -73,14 +71,13 @@ def proposed_changes(store: SqliteStore) -> dict[tuple[str, str], dict]:
 
 def past_outcomes(store: SqliteStore, limit: int = 50) -> list[dict]:
     """Past proposals in every state, newest first, with their content, the
-    owner's decision note, when they were merged, and the measured verdict."""
+    owner's decision note, and when they were merged."""
     return [{**dict(r), "payload": json.loads(r["payload"])} for r in _rows(store, """
         SELECT p.id, p.target, p.state, p.payload, p.created_at, d.decision, d.note,
-               NULLIF(m.verdict, 'pending') AS verdict, m.reason,
-               (SELECT at FROM proposal_events e WHERE e.proposal_id = p.id AND e.to_state = 'merged') AS merged_at
+               COALESCE((SELECT g.merged_at FROM proposal_git g WHERE g.proposal_id = p.id),
+                        (SELECT at FROM proposal_events e WHERE e.proposal_id = p.id AND e.to_state = 'merged')) AS merged_at
         FROM proposals p
         LEFT JOIN proposal_decisions d ON d.proposal_id = p.id
-        LEFT JOIN proposal_measures m ON m.proposal_id = p.id
         WHERE p.user_id = ? ORDER BY p.created_at DESC LIMIT ?""", limit)]
 
 
@@ -177,6 +174,8 @@ def record_proposals(store: SqliteStore, proposals: Proposals, drafts: list[Draf
                        "base_blob": d.base_blob, "replay": report}
             if d.device_id is not None:
                 payload["device_id"] = d.device_id   # the laptop that applies it
+            if d.chain_id is not None:
+                payload["chain_id"] = d.chain_id     # the friction chain it is made from (after-merge checks)
             key = hashlib.sha256(f"{d.target}\n{change_lines(d.diff)}".encode()).hexdigest()[:16]
             ids.append(proposals.create_in(conn, d.target, payload, f"synthesizer:{day}:{key}",
                                            "synthesizer", now + EXPIRES_AFTER).id)
@@ -260,85 +259,8 @@ async def apply_job(ctx: JobContext, args: dict) -> dict:
     return {"branch": row["branch"], "commit": row["commit_sha"]}
 
 
-# ── measure ───────────────────────────────────────────────────────────────────
-
-def draft_revert(target: str, diff: str, when: str) -> dict | None:
-    """The change that undoes `diff` on the file as it is now, or None when
-    it no longer reverses cleanly."""
-    try:
-        t = resolve(target)
-        if t.is_home:
-            applier.record_found(t, when)
-        base = t.base()
-        current_blob = t.repo.blob(base, t.path) if base else None
-        with t.repo.scratch_index() as env:
-            t.repo.run("read-tree", base, env=env)
-            if not t.repo.ok("apply", "-R", "--cached", "-", env=env, input=diff):
-                return None
-            tree = t.repo.out("write-tree", env=env)
-        reverted_blob = t.repo.blob(tree, t.path)
-        current = t.repo.read_blob(current_blob) if current_blob else None
-        reverted = t.repo.read_blob(reverted_blob) if reverted_blob else ""
-        return {"diff": one_file_diff(t.repo, t.path, current, reverted), "base_blob": current_blob}
-    except (Refused, GitError):
-        return None
-
-
-def record_measure(store: SqliteStore, proposals: Proposals, proposal_id: str, target: str, result: dict,
-                   revert: dict | None) -> None:
-    now = proposals.clock()
-    worse = result["verdict"] == "worse"
-    with store.transaction() as conn:
-        conn.execute(
-            "INSERT INTO proposal_measures (proposal_id, user_id, verdict, reason, result, at) "
-            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (proposal_id) DO UPDATE SET "
-            "verdict=excluded.verdict, reason=excluded.reason, result=excluded.result, at=excluded.at "
-            "WHERE proposal_measures.verdict = 'pending'",
-            (proposal_id, store.user_id, result["verdict"], result["reason"], json.dumps(result), ts(now)),
-        )
-        proposals.transition_in(conn, proposal_id, "measuring", "revert_proposed" if worse else "kept",
-                                f"measured:{proposal_id}", "measure", result["reason"][:1000])
-        if worse and revert is not None:
-            proposals.create_in(conn, target, {
-                "diff": revert["diff"], "base_blob": revert["base_blob"], "reverts": proposal_id, "evidence": [],
-                "rationale": f"Measured worse two weeks after merge, so this reverts proposal {proposal_id}: "
-                             f"{result['reason']}",
-            }, f"revert:{proposal_id}", "synthesizer", now + EXPIRES_AFTER)
-
-
-async def measure_job(ctx: JobContext, args: dict) -> dict:
-    store, proposal_id = ctx.engine.store, args["proposal_id"]
-    proposals = Proposals(store, ctx.engine.clock)
-    p = await proposals.get(proposal_id)
-    if p is None or p.state not in ("merged", "measuring"):
-        return {"state": p.state if p else None}
-    if p.state == "merged":
-        await ctx.step("start", lambda: proposals.transition(
-            proposal_id, "merged", "measuring", request_id=f"measuring:{proposal_id}", actor="measure"),
-            replay_safe=True)
-    from wisen.evals.exposure import field_evidence
-
-    merge = await asyncio.to_thread(applier.git_row, store, proposal_id)
-    merged = datetime.fromisoformat(merge["merged_at"])
-    reflections = await store.list_reflections()
-    result = await ctx.step("field-check", lambda: asyncio.to_thread(
-        verification.field_check, claude_dir(), reflections, merged), replay_safe=True, output=dict)
-    did = await ctx.step("field-exposure", lambda: asyncio.to_thread(
-        field_evidence, store, proposal_id, claude_dir(), merged), replay_safe=True, output=dict)
-    result = {**result, "observational": True, "merge_time_source": merge["merge_time_source"], "exposure_did": did}
-    revert = None
-    if result["verdict"] == "worse":
-        when = f"{int(ctx.engine.clock().timestamp())} +0000"
-        revert = await ctx.step("draft-revert", lambda: asyncio.to_thread(
-            draft_revert, p.target, p.payload["diff"], when), replay_safe=True, output=dict | None)
-    await ctx.step("record", lambda: asyncio.to_thread(
-        record_measure, store, proposals, proposal_id, p.target, result, revert), replay_safe=True)
-    return {"verdict": result["verdict"], "revert": revert is not None}
-
-
 HANDLERS = {
     **replay_handlers,
     "apply-proposal": apply_job,
-    "measure-proposal": measure_job,
     "expire-proposal": expire_job,
 }

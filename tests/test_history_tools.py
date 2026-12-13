@@ -41,7 +41,8 @@ def _doc(day: str, score=0.5, label="friction", topics=("hooks",), friction="age
         "aha": {"title": "Keep it short", "detail": "keep it short", "quote": QUOTE, "evidence_turn_id": "t1"},
         "alignment_score": score, "alignment_label": label,
         "frictions": [{"kind": "unclear-prompt", "title": "Test command guessed", "detail": friction,
-                       "quote": QUOTE, "evidence_turn_id": "t1", "status": "new", "recurring_days": []}],
+                       "quote": QUOTE, "evidence_turn_id": "t1", "status": "new", "recurring_days": [],
+                       "friction_id": f"{day}-f1", "chain_id": f"{day}-f1"}],
         "harness_proposals": [{"friction": "Test command guessed", "needs_change": True, "reason": "asked twice",
                                "target": "owner", "change": "Name the test command.",
                                "evidence": [{"date": day, "quote": QUOTE}]}],
@@ -71,7 +72,7 @@ def test_list_past_reflections_one_line_per_day_newest_first():
     out = run(t, "list_past_reflections", before_date=DATE, limit=2).splitlines()
     assert len(out) == 2 and out[0].startswith("2026-12-09 ") and out[1].startswith("2026-12-08 0.9 aligned")
     assert ("moods: you iterating, agent iterating | aha: Keep it short | "
-            "frictions: Test command guessed (new) | ") in out[1] and out[1].endswith("topics: a, b")
+            "frictions: Test command guessed (new, 2026-12-08-f1) | ") in out[1] and out[1].endswith("topics: a, b")
     assert run(t, "list_past_reflections", before_date="2026-12-08", limit=5).startswith("2026-12-07 ")
     print("✓ list_past_reflections: one line per day, newest first, before_date and limit respected")
 

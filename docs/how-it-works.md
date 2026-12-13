@@ -61,7 +61,7 @@ regardless.
 | `wisen/ingestion/` | pipeline and `NormalizedSession` normalizer |
 | `wisen/synthesis/` | Observer and Synthesizer agents, the `claude-cli` adapter, the synthesis job |
 | `wisen/chat/` | chat agent and grep-first search tools |
-| `wisen/gardener/` | the allow-list, the draft check, the applier, the branch and PR, and the apply and measure jobs |
+| `wisen/gardener/` | the allow-list, the draft check, the applier, the branch and PR, the apply job, and the after-merge checks |
 | `wisen/evals/` | case miner, counterfactual replay, metrics |
 | `wisen/egress.py`, `wisen/packets.py`, `wisen/redact.py` | the egress gate and typed packets |
 | `wisen/cloud/`, `wisen/dashboard/` | the optional server and the web app it serves |

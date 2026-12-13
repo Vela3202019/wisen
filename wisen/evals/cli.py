@@ -12,7 +12,6 @@ Case-bank CLI.
 import argparse
 import asyncio
 import json
-import sys
 from datetime import date
 from pathlib import Path
 
@@ -91,25 +90,15 @@ def _protocol_commands(sub) -> None:
     freeze.add_argument("--harness", help="Claude Code version (default: check the installed binary)")
     freeze.add_argument("--judge-model")
     freeze.add_argument("--config", type=Path, help="JSON mapping of shared frozen home instruction files")
-    for name in ("paired", "weekly"):
-        run = sub.add_parser(name, help="run the frozen suite and write a private report")
-        run.add_argument("manifest", type=Path)
-        run.add_argument("--out", type=Path, required=True)
-        run.add_argument("--repeats", type=int, default=5)
-        run.add_argument("--votes", type=int, default=3)
-        run.add_argument("--clean-margin", type=float, default=0.05)
-        if name == "paired":
-            mode = run.add_mutually_exclusive_group()
-            mode.add_argument("--holdout", action="store_true")
-            mode.add_argument("--record-gate", action="store_true")
-        else:
-            run.add_argument("--retain", type=Path, action="append", default=[])
-            run.add_argument("--dataset", help="labeled replay dataset for judge drift")
-            run.add_argument("--rater", default="owner")
-            run.add_argument("--baseline-version", help="judge version to compare on the same human labels")
-    field = sub.add_parser("field", help="show replay gate and observational field evidence side by side")
-    field.add_argument("proposal_id")
-    sub.add_parser("record-exposure", help="read a Claude Code SessionStart payload from stdin")
+    run = sub.add_parser("paired", help="run the frozen suite and write a private report")
+    run.add_argument("manifest", type=Path)
+    run.add_argument("--out", type=Path, required=True)
+    run.add_argument("--repeats", type=int, default=5)
+    run.add_argument("--votes", type=int, default=3)
+    run.add_argument("--clean-margin", type=float, default=0.05)
+    mode = run.add_mutually_exclusive_group()
+    mode.add_argument("--holdout", action="store_true")
+    mode.add_argument("--record-gate", action="store_true")
 
 
 def _label_commands(sub) -> None:
@@ -155,25 +144,14 @@ def _label_commands(sub) -> None:
 
 
 async def _protocol(args) -> dict:
-    from wisen.evals.exposure import record_start
     from wisen.evals.manifest import freeze_proposal, load_manifest, save_manifest
-    from wisen.evals.protocol import (
-        evidence,
-        record_gate,
-        retention,
-        summary,
-        write_report,
-    )
+    from wisen.evals.protocol import record_gate, summary, write_report
     from wisen.evals.replay import harness_version
     from wisen.evals.runner import run_manifest
     from wisen.llm import eval_model
     from wisen.store import get_store
 
     store = get_store()
-    if args.cmd == "record-exposure":
-        return {"records": record_start(store, json.load(sys.stdin))}
-    if args.cmd == "field":
-        return evidence(store, args.proposal_id)
     if args.cmd == "freeze":
         manifest = freeze_proposal(store, args.proposal_id, _read_json(args.inventory), model=args.model,
                                    harness=args.harness or harness_version(), judge_model=args.judge_model or eval_model(),
@@ -183,21 +161,10 @@ async def _protocol(args) -> dict:
     manifest = load_manifest(args.manifest)
     report = await run_manifest(manifest, k=args.repeats, judge_votes=args.votes, clean_margin=args.clean_margin,
                                 holdout=getattr(args, "holdout", False))
-    if args.cmd == "weekly":
-        if args.retain:
-            report["retention"] = await retention(store, [load_manifest(path) for path in args.retain], manifest,
-                                                  k=args.repeats, votes=args.votes, margin=args.clean_margin)
-        if args.dataset:
-            from wisen.evals.calibration import Labels, judge_drift
-
-            report["judge_drift"] = await judge_drift(Labels(store), args.dataset, args.rater, manifest.judge_model,
-                                                      args.votes, args.baseline_version)
     write_report(args.out, report)
     result = {**summary(report), "path": str(args.out)}
     if getattr(args, "record_gate", False):
         result["promotion"] = record_gate(store, manifest, report)["decision"]
-    if args.cmd == "weekly":
-        result["evidence"] = evidence(store, manifest.proposal_id)
     return result
 
 
@@ -291,7 +258,7 @@ def main() -> None:
         report = asyncio.run(run_suite(args.a, args.b, args.k, args.limit))
         print(json.dumps(report, indent=2))
     else:
-        handler = _protocol if args.cmd in ("freeze", "paired", "weekly", "field", "record-exposure") else _labels
+        handler = _protocol if args.cmd in ("freeze", "paired") else _labels
         try:
             print(json.dumps(asyncio.run(handler(args)), indent=2))
         except (OSError, ValueError) as exc:

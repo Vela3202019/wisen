@@ -7,6 +7,7 @@ import os
 import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 from wisen.ingestion.normalizer import NormalizedSession, Turn, compute_metadata
 from wisen.ingestion.pipeline import IngestResult
@@ -46,7 +47,7 @@ def _small_budget(chars):
 
 def _fixed(result):
     return len(agent.OBSERVER_PROMPT) + len(__import__("json").dumps(DayObservation.model_json_schema())) + len(
-        agent._observer_prompt(DATE, agent._build_observer_context(result, DATE, None, chat_texts=[])))
+        agent._observer_prompt(DATE, agent._build_observer_context(result, DATE, None, [], chat_texts=[])))
 
 
 def _ids(prompt):
@@ -55,8 +56,8 @@ def _ids(prompt):
 
 def test_small_day_is_one_prompt_as_before():
     result = IngestResult(sessions=[_session("a", 9), _session("b", 10)])
-    plan = agent.plan_observer(result, DATE, None)
-    assert plan.prompts == [agent._observer_prompt(DATE, agent._build_observer_context(result, DATE, None))]
+    plan = agent.plan_observer(result, DATE, None, [])
+    assert plan.prompts == [agent._observer_prompt(DATE, agent._build_observer_context(result, DATE, None, []))]
     assert plan.split == 0 and "Part" not in plan.prompts[0]
 
 
@@ -67,7 +68,7 @@ def test_packing_whole_sessions_in_time_order():
     old = agent.OBSERVER_BUDGET_CHARS
     try:
         _small_budget(_fixed(result) + agent._PART_HEADER_ALLOWANCE + 2 * (one + 7) + 50)  # two sessions per chunk
-        plan = agent.plan_observer(result, DATE, None)
+        plan = agent.plan_observer(result, DATE, None, [])
     finally:
         agent.OBSERVER_BUDGET_CHARS = old
     assert len(plan.prompts) == 2 and plan.split == 0
@@ -88,7 +89,7 @@ def test_naive_and_aware_times_pack_together():
     old = agent.OBSERVER_BUDGET_CHARS
     try:
         _small_budget(_fixed(result) + agent._PART_HEADER_ALLOWANCE + len(agent._format_session(naive)) + 50)
-        assert len(agent.plan_observer(result, DATE, None).prompts) == 2
+        assert len(agent.plan_observer(result, DATE, None, []).prompts) == 2
     finally:
         agent.OBSERVER_BUDGET_CHARS = old
 
@@ -124,7 +125,7 @@ def test_oversize_session_makes_chunks_and_counts_split():
     old = agent.OBSERVER_BUDGET_CHARS
     try:
         _small_budget(_fixed(result) + agent._PART_HEADER_ALLOWANCE + 9000)
-        plan = agent.plan_observer(result, DATE, None)
+        plan = agent.plan_observer(result, DATE, None, [])
     finally:
         agent.OBSERVER_BUDGET_CHARS = old
     assert plan.split == 1 and len(plan.prompts) > 2
@@ -195,6 +196,7 @@ class _Ctx:
     """Stands in for JobContext: records step names, runs each once."""
     def __init__(self):
         self.steps = []
+        self.engine = SimpleNamespace(store=None)   # the watch list is faked in these tests
 
     async def step(self, name, fn, *, replay_safe, output=None):
         self.steps.append(name)
@@ -220,7 +222,7 @@ def _run_job(result, mode="full"):
     async def no_save(*a):
         pass
 
-    async def fake_search_observe(res, date, yesterday, model):
+    async def fake_search_observe(res, date, yesterday, model, watched):
         calls.append("search")
         return _obs(topics_raw=["searched"])
 
@@ -229,6 +231,7 @@ def _run_job(result, mode="full"):
     saved_search, saved_mode = search_observer.observe, os.environ.get("WISEN_OBSERVER_MODE")
     search_observer.observe = fake_search_observe
     saved_save, job._save_observation = job._save_observation, no_save  # never touch the real store
+    saved_watched, job.after_merge.watched_rules = job.after_merge.watched_rules, lambda store, day: []
     os.environ["WISEN_OBSERVER_MODE"] = mode
     job.ingest_all, agent.load_yesterday, agent._generate, job.get_model = ingest, history, fake_generate, lambda: "m"
 
@@ -250,6 +253,7 @@ def _run_job(result, mode="full"):
         agent.reflect = real_reflect
         search_observer.observe = saved_search
         job._save_observation = saved_save
+        job.after_merge.watched_rules = saved_watched
         if saved_mode is None:
             os.environ.pop("WISEN_OBSERVER_MODE")
         else:
@@ -279,7 +283,7 @@ def test_search_mode_on_a_big_day_is_one_search_observe_step_never_chunks():
     old = agent.OBSERVER_BUDGET_CHARS
     try:
         _small_budget(_fixed(result) + agent._PART_HEADER_ALLOWANCE + len(agent._format_session(result.sessions[0])) + 50)
-        assert len(agent.plan_observer(result, DATE, None).prompts) > 1  # full mode would chunk this day
+        assert len(agent.plan_observer(result, DATE, None, []).prompts) > 1  # full mode would chunk this day
         steps, calls = _run_job(result, mode="search")
         full_steps, _ = _run_job(result, mode="full")
     finally:
