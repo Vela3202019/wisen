@@ -200,7 +200,7 @@ def check_case(project: Path, lines: list[str], session_file: Path) -> Path:
         (lambda ls: [x for x in ls if "prompt_snapshot" not in x], "no system prompt"),
         (lambda ls: [x.replace("claude-sonnet-5-5", "<synthetic>") for x in ls], "no model"),
     ):
-        broken = session_file.with_name("broken.jsonl")
+        broken = scratch / "broken.jsonl"   # not in the sessions folder: the history tools must not see it
         broken.write_text("\n".join(mutate(lines)) + "\n")
         try:
             case_mod.build_case(scratch, "c2", "clean", case_mod.FoundTurn("claude-code", str(broken), "x", str(project), QUOTE),
