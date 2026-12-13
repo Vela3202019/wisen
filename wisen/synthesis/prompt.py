@@ -94,6 +94,9 @@ The DayFacts are exact. The notes of the Observer are its judgment.
 
 Three tools read the Reflections of past days. Use them before you set one of these:
 - the status and the recurring_days of a friction
+- the continues_friction_id of a friction. Search for an earlier friction with the same meaning, in other words too.
+  Read that day, copy its friction_id, and copy words from that friction as the continues_friction_quote.
+  Code checks the id and the quote. Leave both empty when the friction is new.
 - the status and the first_seen of a core question
 - is_new of a topic
 

@@ -167,6 +167,8 @@ MIGRATIONS = [
     lambda conn: _convert_results(conn),
     # 5: `recommendations` become `harness_proposals`, in the stored reflections and result packets.
     lambda conn: _convert_results(conn),
+    # 6: every friction gets an id and a chain of its own, in the stored reflections and result packets.
+    lambda conn: _convert_results(conn),
 ]
 
 
@@ -752,7 +754,7 @@ class Mailbox:
                 f"({', '.join('?' * len(proposal_ids))}) AND json_extract(payload, '$.device_id') IS NOT NULL",
                 (user_id, *proposal_ids)).fetchall()
         return {r["id"]: {"target": r["target"], **{k: v for k, v in json.loads(r["payload"]).items() if k in (
-            "diff", "rationale", "evidence", "batch", "base_blob", "device_id")}} for r in rows}
+            "diff", "rationale", "evidence", "batch", "base_blob", "device_id", "chain_id")}} for r in rows}
 
     def previous_reflection(self, user_id: str, day: str) -> dict | None:
         """The latest reflection before `day`: the baseline a laptop's

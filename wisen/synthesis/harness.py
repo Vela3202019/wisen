@@ -30,7 +30,7 @@ from pydantic import BaseModel
 from wisen.gardener.drafts import Draft, DraftRefused, draft_edit
 from wisen.gardener.targets import LocalFiles, SnapshotFiles
 from wisen.reflection_tools import _leaves
-from wisen.synthesis.evidence import quote_in_text
+from wisen.synthesis.evidence import even_out, quote_in_text
 from wisen.synthesis.schema import (
     HarnessProposal,
     KeyMoment,
@@ -81,9 +81,11 @@ def _normalized(item: HarnessProposal) -> HarnessProposal:
 
 
 async def check(draft: ReflectionDraft, key_moments: list[KeyMoment], store, files: LocalFiles | SnapshotFiles,
-                date: str) -> Checked:
+                date: str, chains: dict[str, str]) -> Checked:
     """Check every item of `draft.harness_proposals`. `store` gives the past Reflections that evidence
-    may quote and the proposals made before. `files` is where the edit is drafted."""
+    may quote and the proposals made before. `files` is where the edit is drafted. `chains` is the chain
+    of each of today's frictions by title (wisen/synthesis/evidence.py `chain_frictions`): the chain of the
+    friction that an item names goes into the draft, so the proposal records it when it is made."""
     from wisen.gardener import (
         loop,  # loop imports the replay runner; the checks need it only here
     )
@@ -96,7 +98,8 @@ async def check(draft: ReflectionDraft, key_moments: list[KeyMoment], store, fil
     open_targets = await asyncio.to_thread(loop.open_targets, store)
     proposed = await asyncio.to_thread(loop.proposed_changes, store)
 
-    kept, drafts, dropped = [], [], Counter()
+    by_title = {even_out(title): chain_id for title, chain_id in chains.items()}   # whitespace and case evened out
+    kept, drafts, dropped, dropped_chain = [], [], Counter(), 0
     for item in draft.harness_proposals:
         item = _normalized(item)
         if not item.needs_change:
@@ -117,6 +120,9 @@ async def check(draft: ReflectionDraft, key_moments: list[KeyMoment], store, fil
             except DraftRefused as e:
                 dropped[e.code] += 1
                 continue
+            made.chain_id = by_title.get(even_out(item.friction))
+            if made.chain_id is None:
+                dropped_chain += 1   # the item named no friction of today: the proposal has no chain to watch
             drafts.append(made)
             item = item.model_copy(update={"old_text": None, "new_text": None})
         kept.append(item)
@@ -126,5 +132,6 @@ async def check(draft: ReflectionDraft, key_moments: list[KeyMoment], store, fil
         "kept": {t: sum(h.needs_change and h.target == t for h in kept) for t in ("file", "owner", "model")},
         "dropped": sum(dropped.values()),
         "dropped_by_reason": dict(dropped),
+        "file_items_without_chain": dropped_chain,
     }
     return Checked(kept=kept, drafts=drafts, counts=counts)

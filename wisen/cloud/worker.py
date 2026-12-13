@@ -414,7 +414,8 @@ def _record_drafted(store: SqliteStore, proposal_id: str, proposal: dict) -> Non
     with store.transaction() as conn:
         if conn.execute("SELECT 1 FROM proposals WHERE user_id = ? AND id = ?", (store.user_id, proposal_id)).fetchone():
             return
-        payload = {k: proposal[k] for k in ("diff", "rationale", "evidence", "batch", "base_blob") if k in proposal}
+        payload = {k: proposal[k] for k in ("diff", "rationale", "evidence", "batch", "base_blob", "chain_id")
+                   if k in proposal}
         Proposals(store).create_in(conn, proposal["target"], {**payload, "origin": "server"}, f"server:{proposal_id}",
                                    "server", None, proposal_id, expiry_timer=False)
         conn.execute("INSERT INTO cloud_state (user_id, key, value, at) VALUES (?, ?, ?, ?) "

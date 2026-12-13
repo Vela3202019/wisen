@@ -40,6 +40,7 @@ class Draft(BaseModel):
     current: str | None
     proposed: str
     device_id: str | None = None   # drafted from this laptop's snapshot (the server): it applies it
+    chain_id: str | None = None    # the friction chain that the proposal is made from (wisen/synthesis/harness.py)
 
 
 def change_lines(diff: str) -> str:

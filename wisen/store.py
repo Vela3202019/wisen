@@ -256,6 +256,9 @@ MIGRATIONS = [
         at          TEXT NOT NULL
     );
     """,
+    # 10: every stored friction gets an id and a chain of its own (plan step 13; the same conversion, its
+    # third stage). The database is copied first, as migrations 7 and 8 do.
+    lambda conn: convert_reflections(conn),
 ]
 
 

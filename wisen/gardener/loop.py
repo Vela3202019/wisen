@@ -177,6 +177,8 @@ def record_proposals(store: SqliteStore, proposals: Proposals, drafts: list[Draf
                        "base_blob": d.base_blob, "replay": report}
             if d.device_id is not None:
                 payload["device_id"] = d.device_id   # the laptop that applies it
+            if d.chain_id is not None:
+                payload["chain_id"] = d.chain_id     # the friction chain it is made from (after-merge checks)
             key = hashlib.sha256(f"{d.target}\n{change_lines(d.diff)}".encode()).hexdigest()[:16]
             ids.append(proposals.create_in(conn, d.target, payload, f"synthesizer:{day}:{key}",
                                            "synthesizer", now + EXPIRES_AFTER).id)

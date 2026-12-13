@@ -75,11 +75,12 @@ def item(**kw) -> dict:
     return {**base, **kw}
 
 
-def checked(items: list[dict], files=None, store=None, moments=MOMENTS) -> harness.Checked:
+def checked(items: list[dict], files=None, store=None, moments=MOMENTS, chains=None) -> harness.Checked:
     draft = ReflectionDraft.model_validate({
         "date": DAY, "aha": None, "frictions": [], "core_questions": [], "user_mood": MOOD, "agent_mood": MOOD,
         "topics": [], "alignment_score": 0.5, "harness_proposals": items})
-    return run(harness.check(draft, moments, store or _store(past()), files or snapshot("demo:CLAUDE.md"), DAY))
+    return run(harness.check(draft, moments, store or _store(past()), files or snapshot("demo:CLAUDE.md"), DAY,
+                             {} if chains is None else chains))
 
 
 # ── the tools ──
@@ -187,8 +188,27 @@ def test_each_kind_is_kept_or_dropped_by_its_own_checks():
     assert draft.target == "demo:CLAUDE.md" and "+Run `make test`." in draft.diff
     assert draft.evidence == [f"{DAY}: which test command"] and draft.rationale.endswith("Every task runs tests.")
     assert result.counts == {"considered": 4, "no_change": 1, "kept": {"file": 1, "owner": 1, "model": 1},
-                             "dropped": 0, "dropped_by_reason": {}}
+                             "dropped": 0, "dropped_by_reason": {}, "file_items_without_chain": 1}
     print("✓ check: a file edit becomes a draft, owner and model items stay, a no is kept as an answer")
+
+
+def test_a_file_item_records_the_chain_of_the_friction_it_names():
+    from wisen.gardener import loop
+
+    named = item(friction="  TEST command   guessed ")        # whitespace and case do not matter
+    other = item(friction="A friction nobody wrote", target_file="demo:AGENTS.md",
+                 old_text="text of demo:AGENTS.md\n", new_text="text of demo:AGENTS.md\nName the test command.\n")
+    owner = item(target="owner", target_file=None, scope_reason=None, old_text=None, new_text=None,
+                 change="Give the test command in your first message.")
+    files = snapshot("demo:CLAUDE.md", "demo:AGENTS.md")
+    result = checked([named, other, owner], files=files, chains={"Test command guessed": "2026-12-07-f1"})
+    assert [d.chain_id for d in result.drafts] == ["2026-12-07-f1", None]       # no friction of that title: no chain
+    assert result.counts["file_items_without_chain"] == 1 and result.counts["kept"]["file"] == 2
+    store = _store()
+    ids = loop.record_proposals(store, Proposals(store), result.drafts, {}, DAY)
+    payloads = [run(Proposals(store).get(i)).payload for i in ids]
+    assert [p.get("chain_id") for p in payloads] == ["2026-12-07-f1", None]     # recorded when the proposal is made
+    print("✓ check: a file proposal records the chain of its friction; no model search, no chain for a title nobody wrote")
 
 
 def test_the_reason_each_item_is_dropped_is_counted():
@@ -237,7 +257,7 @@ def test_the_evidence_pool_is_the_day_it_names():
         "date": DAY, "aha": None, "frictions": [], "core_questions": [], "user_mood": {**MOOD, "quote": "my own words"},
         "agent_mood": MOOD, "topics": [], "alignment_score": 0.5,
         "harness_proposals": [item(evidence=[{"date": DAY, "quote": "my own words"}])]})
-    result = run(harness.check(draft_quote, [], store, snapshot("demo:CLAUDE.md"), DAY))
+    result = run(harness.check(draft_quote, [], store, snapshot("demo:CLAUDE.md"), DAY, {}))
     assert len(result.drafts) == 1, result.counts                             # a quote of the day's Reflection draft
     print("✓ check: a past day's quote is in that day's Reflection; today's is a key moment or the draft's own quote")
 

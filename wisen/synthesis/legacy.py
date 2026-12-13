@@ -24,7 +24,8 @@ What maps, and from where. All of it is copied by code; no model is involved:
 What has no source stays empty. On every converted proposal `friction` is "" and `evidence` is []
 (a recommendation named no friction and quoted nothing; nothing is invented). `evidence_turn_id` is ""
 on every converted item (an id is never invented for an old day), `recurring_days` is empty,
-`why_now` is "". A friction_delta that matches no friction_point is left out, and so are `tldr`,
+`why_now` is "". Plan step 13 gives every friction without one an id and a chain of its own
+(`friction_id` is `<date>-f<position>`, `chain_id` the same, no link to another friction). A friction_delta that matches no friction_point is left out, and so are `tldr`,
 `synthesis_context` and the fields dropped before (mind_map_edges, agent_question, config_diffs,
 model_usage, seven_day_pattern). The date is unchanged.
 """
@@ -51,7 +52,8 @@ def _mood(old: dict) -> dict:
 
 
 def is_old(doc: dict) -> bool:
-    return any(key in doc for key in REMOVED) or "recommendations" in doc
+    return (any(key in doc for key in REMOVED) or "recommendations" in doc
+            or any(not f.get("friction_id") for f in doc.get("frictions") or []))
 
 
 def convert(doc: dict, stats: Counter | None = None) -> dict:
@@ -62,8 +64,23 @@ def convert(doc: dict, stats: Counter | None = None) -> dict:
     out = _fields(doc, stats) if any(key in doc for key in REMOVED) else dict(doc)
     if "recommendations" in out:
         out["harness_proposals"] = _proposals(out.pop("recommendations") or [], stats)
+    if any(not f.get("friction_id") for f in out.get("frictions") or []):
+        out["frictions"] = _chain_ids(out, stats)
     stats["docs"] += 1
     return out
+
+
+def _chain_ids(doc: dict, stats: Counter) -> list[dict]:
+    """Plan step 13: every friction gets an id, `<date>-f<position>`, and starts its own chain. An old
+    friction was never linked to another, and a link is never invented for it."""
+    frictions = []
+    for position, f in enumerate(doc["frictions"], 1):
+        friction_id = f.get("friction_id") or f"{doc['date']}-f{position}"
+        frictions.append({**f, "friction_id": friction_id, "chain_id": f.get("chain_id") or friction_id,
+                          "continues_friction_id": f.get("continues_friction_id", ""),
+                          "continues_friction_quote": f.get("continues_friction_quote", "")})
+        stats["friction_ids"] += 1
+    return frictions
 
 
 def _proposals(recommendations: list[dict], stats: Counter) -> list[dict]:

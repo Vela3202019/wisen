@@ -482,14 +482,18 @@ async def reflect(
     tools = history_tools.HistoryTools(store, date, files, loads, set(day_facts.skills) if day_facts else set())
     draft, run = await _run_synthesizer(tools, _build_synthesizer_context(observation, day_facts), model)
     evidence_counts = evidence.keep_verified_reflection(draft, observation.key_moments)
-    checked = await harness.check(draft, observation.key_moments, store, files, date)
+    frictions, chain_counts = await evidence.chain_frictions(draft.frictions, store, date)
+    chains = {f.title: f.chain_id for f in frictions}
+    checked = await harness.check(draft, observation.key_moments, store, files, date, chains)
     draft.harness_proposals = checked.kept
     summary = tools.summary()
     path = history_tools.save_trace(date, {"date": date, **run, **summary, "evidence": evidence_counts,
                                            "harness_proposals": checked.counts,
+                                           "friction_chains": chain_counts,
                                            "text_shape": text_shape.measure(draft)})
     reflection = Reflection(
-        **{**draft.model_dump(), "date": date},
+        **{**draft.model_dump(exclude={"frictions"}), "frictions": [f.model_dump() for f in frictions],
+           "date": date},
         alignment_label=label_for_score(draft.alignment_score),
         yesterday_changes=(
             [YesterdayChange(change=c, happened=True) for c in observation.yesterday_recs_followed]
@@ -501,7 +505,8 @@ async def reflect(
           f"evidence: dropped {evidence_counts['frictions_dropped']} frictions and "
           f"{evidence_counts['core_questions_dropped']} core questions, removed the evidence of "
           f"{len(evidence_counts['evidence_removed'])} fields; harness proposals: {h['considered']} considered, "
-          f"{h['no_change']} no change, kept {h['kept']}, dropped {h['dropped']}; trace {path}")
+          f"{h['no_change']} no change, kept {h['kept']}, dropped {h['dropped']}; "
+          f"friction links kept {chain_counts['links_kept']}, removed {chain_counts['links_removed']}; trace {path}")
     return Synthesis(reflection=reflection, drafts=checked.drafts)
 
 

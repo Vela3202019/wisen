@@ -154,7 +154,8 @@ def reflection(date: str) -> dict:
                 "evidence_turn_id": "t1"},
         "frictions": [{"kind": "unclear-prompt", "title": "Test command guessed",
                        "detail": "agents guess the test command", "quote": "how do I run the tests?",
-                       "evidence_turn_id": "t1", "status": "new", "recurring_days": []}],
+                       "evidence_turn_id": "t1", "status": "new", "recurring_days": [],
+                       "friction_id": f"{date}-f1", "chain_id": f"{date}-f1"}],
         "harness_proposals": [],
         "topics": [], "user_mood": mood, "agent_mood": mood,
         "core_questions": [], "yesterday_changes": [],
@@ -233,7 +234,7 @@ async def garden(store, engine, day: str, items: list[dict] | None = None) -> di
     items = [{**i, "evidence": [{**EVIDENCE[0], "date": before}, {**EVIDENCE[1], "date": day}]}
              if i["evidence"] is EVIDENCE else i for i in items or []]
     draft = ReflectionDraft.model_validate({**reflection(day), "harness_proposals": items})
-    checked = await harness.check(draft, MOMENTS, store, LocalFiles(), day)
+    checked = await harness.check(draft, MOMENTS, store, LocalFiles(), day, {})
     await asyncio.to_thread(loop.record_metrics, store, day)
     replays = {d.target: await loop.replay_draft(d) for d in checked.drafts}
     ids = await asyncio.to_thread(loop.record_proposals, store, Proposals(store, engine.clock), checked.drafts,
@@ -858,7 +859,7 @@ async def check_one_proposal_per_file_per_run() -> None:
         file_item("links:CLAUDE.md", "A small demo app.\n", "A demo.\n"),
         file_item("links:CLAUDE.md", "# Demo\n", "# The demo\n")]})
     await store.upsert_reflection(reflection(DAY_BEFORE))
-    checked = await harness.check(draft, MOMENTS, store, LocalFiles({"links": DEV / "links"}), DAY)
+    checked = await harness.check(draft, MOMENTS, store, LocalFiles({"links": DEV / "links"}), DAY, {})
     assert [d.target for d in checked.drafts] == ["links:CLAUDE.md"], checked
     assert checked.counts["dropped_by_reason"] == {"file_has_open_proposal": 1}, checked.counts
     print("✓ gardener: one night proposes at most one change per file")
@@ -874,7 +875,7 @@ async def check_evidence_and_no_day_count() -> None:
 
     async def run(evidence: list[dict]):
         draft = ReflectionDraft.model_validate({**reflection(DAY), "harness_proposals": [edit(evidence)]})
-        return await harness.check(draft, MOMENTS, store, files, DAY)
+        return await harness.check(draft, MOMENTS, store, files, DAY, {})
 
     one_day = await run([{"date": DAY, "quote": "which test command?"}])        # one day, no second one needed
     assert len(one_day.drafts) == 1 and one_day.counts["dropped"] == 0, one_day.counts

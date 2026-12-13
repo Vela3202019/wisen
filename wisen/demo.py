@@ -24,6 +24,10 @@ SAMPLE_REFLECTION = {
         "evidence_turn_id": "9c41d07ab2e35f10",
         "status": "recurring",
         "recurring_days": ["2026-07-17", "2026-07-18", "2026-07-19"],
+        "friction_id": "2026-07-20-f1",
+        "chain_id": "2026-07-17-f1",
+        "continues_friction_id": "2026-07-19-f1",
+        "continues_friction_quote": "stop writing summary comments",
     }],
     "core_questions": [{
         "question": "Why does the agent keep doing something I already said no to?",
