@@ -232,6 +232,29 @@ def test_the_past_proposals_list_says_a_friction_came_back_after_a_rule():
     print("✓ list_past_file_proposals: 'came back after this rule' with the days, only when a chain friction came back")
 
 
+# ── the card reaches the dashboard ──
+
+def test_the_card_goes_up_as_a_packet_and_the_server_shows_the_latest():
+    from wisen.cloud.mailbox import Mailbox
+    from wisen.cloud.worker import _cards
+    from wisen.packets import after_merge_packet, receive
+
+    store = _store()
+    _add_rule(store)
+    assert _cards(store) == {PID: after_merge.card(_status(store))}
+    with store.transaction() as conn:                                                # a proposal kept local never goes up
+        conn.execute("INSERT INTO cloud_state (user_id, key, value, at) VALUES ('local', ?, 'x', ?)",
+                     (f"local:proposal:{PID}", MERGED))
+    assert _cards(store) == {}
+    mailbox = Mailbox(_TMP / "server.db", sender=None)
+    for card in ("Not enough data yet: the situation came up 1 of 5 times since the merge.",
+                 "Came up 5 times since the merge: right 5, wrong 0."):
+        packet = after_merge_packet(PID, card, user="vela", device_id="dev1")
+        assert mailbox._store_packet("vela", "dev1", receive(packet, mailbox.accepted))
+    assert mailbox.inbox_details("vela")[PID]["after_merge"] == "Came up 5 times since the merge: right 5, wrong 0."
+    print("✓ cloud: a card goes up for an uploaded proposal; the server keeps the latest one for the card")
+
+
 # ── the faked nightly run ──
 
 def _repo() -> Path:

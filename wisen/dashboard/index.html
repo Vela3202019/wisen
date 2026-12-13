@@ -565,6 +565,12 @@ function replayLine(r) {
     + `${dropped ? ` · ${dropped} runs dropped` : ""} · ${r.runs_used} runs</p>`;
 }
 
+// The card of a merged rule: written by code on the laptop from counts of the nightly run (how often its
+// situation came up since the merge, right and wrong), never from the owner's text.
+function afterMergeLine(text) {
+  return text ? `<p class="meta"><b>After the merge:</b> ${esc(text)}</p>` : "";
+}
+
 // The approved card: once the laptop has made the branch, the diff it holds
 // and "Push & create PR"; then the pull request's link. A personal file
 // (home:…) has no remote, so its branch stays local for the owner to merge.
@@ -643,6 +649,7 @@ function renderChangeLog(proposals) {
       link = `Branch <code>${esc(branch)}</code>`;
     const body = `${lines.map(l => `<p class="meta">${l}</p>`).join("")}
       ${replayLine(p.replay)}
+      ${afterMergeLine(p.after_merge)}
       ${link ? `<p class="meta">${link}</p>` : ""}
       ${p.closed_at ? `<pre>${diffHtml(p.payload.diff)}</pre><div class="buttons"><button onclick="closeProposal(this, false)">Reopen card</button></div>` : ""}`;
     return proposalCard(p, p.closed_at ? "closed" : state, `${when}${batch}`, body);

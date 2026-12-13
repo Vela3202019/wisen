@@ -56,6 +56,7 @@ from wisen.egress import EgressRejected
 from wisen.jobs import LEASE, JobEngine, get_engine, ts
 from wisen.packets import (
     MAX_SNAPSHOT,
+    after_merge_packet,
     answer_packet,
     config_snapshot_packet,
     job_status_packet,
@@ -179,6 +180,17 @@ def _updates(store: SqliteStore) -> list[dict]:
     return updates
 
 
+def _cards(store: SqliteStore) -> dict[str, str]:
+    """The card text of each merged rule whose proposal was uploaded: it is read from the nightly data every time,
+    and a card that did not change is not sent again (its packet id is the same)."""
+    from wisen.gardener import after_merge
+
+    with closing(store._connect()) as conn:
+        local = {r["key"].removeprefix("local:proposal:") for r in conn.execute(
+            "SELECT key FROM cloud_state WHERE user_id = ? AND key LIKE 'local:proposal:%'", (store.user_id,))}
+    return {pid: text for pid, text in after_merge.cards(store).items() if pid not in local}
+
+
 def _metrics(store: SqliteStore) -> list[dict]:
     with closing(store._connect()) as conn:
         return [json.loads(r["doc"]) for r in conn.execute(
@@ -213,6 +225,9 @@ async def sync_up(client: CloudClient, store: SqliteStore) -> int:
         sent += await _upload(client, store, key, lambda u=u: proposal_update_packet(u, **who))
         if await asyncio.to_thread(_get, store, key) is None:
             stuck.add(u["proposal_id"])
+    for proposal_id, card in (await asyncio.to_thread(_cards, store)).items():
+        sent += await _upload(client, store, f"sent:after_merge:{proposal_id}",
+                              lambda proposal_id=proposal_id, card=card: after_merge_packet(proposal_id, card, **who))
     for doc in await asyncio.to_thread(_metrics, store):
         sent += await _upload(client, store, f"sent:metrics:{doc['date']}", lambda doc=doc: metrics_packet(
             doc, **who))

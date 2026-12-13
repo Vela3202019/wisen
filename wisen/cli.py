@@ -230,6 +230,7 @@ async def _gardener(args) -> None:
     """Local-only mode's approval inbox; with a paired server, decide in its
     dashboard instead (the server is the authority for decisions)."""
     from wisen.cloud.worker import drain, tend
+    from wisen.gardener import after_merge
     from wisen.gardener.applier import git_row
     from wisen.gardener.loop import on_decided
     from wisen.jobs import get_engine
@@ -262,6 +263,7 @@ async def _gardener(args) -> None:
     if args.gardener_cmd in ("list", "status"):
         rows = await proposals.list(states=None if args.all else ("proposed", "approved", "replaying", "applied",
                                                                   "merged", "measuring"))
+        cards = await asyncio.to_thread(after_merge.cards, store)   # a card for each merged rule, from the nightly data
         if getattr(args, "json", False):
             print(json.dumps([{
                 "id": p.id, "state": p.state, "target": p.target,
@@ -269,12 +271,15 @@ async def _gardener(args) -> None:
                 "created_at": p.created_at, "expires_at": p.expires_at,
                 "branch": (row["branch"] if p.state == "applied" and (row := git_row(store, p.id)) else None),
                 "replay": (r["verdict"] if (r := stored_report(store, p.id)) else None),
+                "after_merge": cards.get(p.id),
             } for p in rows], indent=2))
             return
         for p in rows:
             print(f"{p.id}  {p.state:<15} {p.target}")
             if r := stored_report(store, p.id):
                 print(f"    replay: {r['verdict']}" + (f" ({r['reason']})" if r["reason"] else ""))
+            if p.id in cards:
+                print(f"    after the merge: {cards[p.id]}")
             if p.state == "applied" and (row := git_row(store, p.id)):
                 where = f"git --git-dir {row['git_dir']}" if row["git_dir"] else f"git -C {row['work_tree']}"
                 print(f"    branch {row['branch']}; merge it when you choose: {where} merge {row['branch']}")

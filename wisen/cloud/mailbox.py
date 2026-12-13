@@ -66,7 +66,7 @@ SEEN_EVERY = timedelta(minutes=1)  # how often a device's last_seen_at is rewrit
 POLL_RECHECK = 2.0  # seconds; a long poll rechecks at least this often (timers come due without a signal)
 # What a device may upload into the mailbox; stage B adds what the server's
 # REM side reads. Job status arrives only as the end of a device job.
-ACCEPTED = ("result", "usage", "proposal", "proposal_update", "metrics", "answer")
+ACCEPTED = ("result", "usage", "proposal", "proposal_update", "after_merge", "metrics", "answer")
 STAGE_B = ("observation", "config_snapshot")
 # ask and search answer a question asked in Telegram (wisen/cloud/telegram.py).
 DEVICE_KINDS = ("synthesize", "publish", "observe", "ask", "search")
@@ -484,7 +484,8 @@ class Mailbox:
 
     def _store_packet(self, user_id: str, device_id: str, packet: BaseModel) -> bool:
         key = {"result": lambda: packet.date, "usage": lambda: "latest", "proposal": lambda: packet.proposal_id,
-               "proposal_update": lambda: packet.request_id, "metrics": lambda: packet.date,
+               "proposal_update": lambda: packet.request_id, "after_merge": lambda: packet.proposal_id,
+               "metrics": lambda: packet.date,
                # one per laptop: several laptops' notes on a day merge into one reflection
                "observation": lambda: f"{packet.date}:{device_id}",
                "config_snapshot": lambda: f"{device_id}:{packet.target}",
@@ -765,7 +766,7 @@ class Mailbox:
         """Per proposal, for the dashboard's change log: the decision (with
         its note and who made it), the latest outcome after it (failed
         with its reason, merged, kept, …), and the replay agent's verdict
-        and counts once it has one."""
+        and counts once it has one, and the card of a merged rule."""
         details: dict[str, dict] = {}
         with closing(self._db._connect()) as conn:
             rows = conn.execute("SELECT proposal_id, to_state, note, at, actor FROM proposal_events "
@@ -779,6 +780,8 @@ class Mailbox:
             for u in self.packets(user_id, "proposal_update", 5000):
                 if u.get("replay"):
                     details.setdefault(u["proposal_id"], {"decision": None, "outcome": None})["replay"] = u["replay"]
+            for a in self.packets(user_id, "after_merge", 5000):   # the latest card of a merged rule
+                details.setdefault(a["proposal_id"], {"decision": None, "outcome": None})["after_merge"] = a["card"]
             for r in conn.execute("SELECT key, at FROM cloud_state WHERE user_id = ? "
                                   "AND key LIKE 'dashboard:closed:%'", (user_id,)):
                 d = details.setdefault(r["key"].removeprefix("dashboard:closed:"),
