@@ -116,7 +116,7 @@
                 "scale": 1,
                 "flipX": false,
                 "flipY": false,
-                "color": "grey",
+                "color": "green",
                 "labelColor": "black",
                 "fill": "solid",
                 "size": "s",
@@ -131,7 +131,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "Replay agent (step 12)",
+                                    "text": "Replay agent",
                                     "marks": [
                                         {
                                             "type": "bold"
@@ -145,7 +145,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "old vs proposed harness \u00b7 verdict on the card"
+                                    "text": "sealed cases from real moments · old vs the proposed harness, 5 runs each · verdict on the card"
                                 }
                             ]
                         }
@@ -318,7 +318,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "chain came back? rule strengthened? watched situations: right / wrong (step 13)"
+                                    "text": "chain came back? rule strengthened? watched situation right or wrong · nightly data, no new run"
                                 }
                             ]
                         }
@@ -413,7 +413,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "list_past_reflections \u00b7 search_past_reflections \u00b7 read_past_reflection"
+                                    "text": "list_past_reflections · search_past_reflections · read_past_reflection"
                                 }
                             ]
                         }
@@ -651,7 +651,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "list_sessions \u00b7 search_turns \u00b7 read_session_turns \u00b7 read_day_context (facts come through these)"
+                                    "text": "list_sessions · search_turns · read_session_turns · read_day_context (facts come through these)"
                                 }
                             ]
                         }
@@ -814,7 +814,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "8 sources: Claude Code \u00b7 Codex \u00b7 Cursor \u00b7 opencode \u00b7 Gemini CLI \u00b7 Pi \u00b7 exports \u00b7 git commits. Each reads its agent's own files and records tool calls, interruptions, the real repo and the model per turn."
+                                    "text": "8 sources: Claude Code · Codex · Cursor · opencode · Gemini CLI · Pi · exports · git commits. Each reads its agent's own files and records tool calls, interruptions, the real repo and the model per turn."
                                 }
                             ]
                         }
@@ -1582,7 +1582,7 @@
                 "scale": 1,
                 "flipX": false,
                 "flipY": false,
-                "color": "yellow",
+                "color": "green",
                 "labelColor": "black",
                 "fill": "solid",
                 "size": "s",
@@ -1597,7 +1597,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "3 harness tools (step 9)",
+                                    "text": "3 harness tools",
                                     "marks": [
                                         {
                                             "type": "bold"
@@ -1611,7 +1611,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "list instruction files \u00b7 read instruction file \u00b7 list past proposals"
+                                    "text": "list instruction files · read instruction file · list past proposals"
                                 }
                             ]
                         }
@@ -1688,56 +1688,6 @@
                 "terminal": "end"
             },
             "typeName": "binding"
-        },
-        {
-            "x": 255,
-            "y": -160,
-            "rotation": 0,
-            "isLocked": false,
-            "opacity": 1,
-            "meta": {},
-            "id": "shape:lg-yellow",
-            "type": "geo",
-            "parentId": "page:page",
-            "props": {
-                "w": 220,
-                "h": 64,
-                "geo": "rectangle",
-                "dash": "draw",
-                "growY": 0,
-                "url": "",
-                "scale": 1,
-                "flipX": false,
-                "flipY": false,
-                "color": "yellow",
-                "labelColor": "black",
-                "fill": "solid",
-                "size": "s",
-                "font": "sans",
-                "align": "middle",
-                "verticalAlign": "middle",
-                "richText": {
-                    "type": "doc",
-                    "content": [
-                        {
-                            "type": "paragraph",
-                            "content": [
-                                {
-                                    "type": "text",
-                                    "text": "in progress",
-                                    "marks": [
-                                        {
-                                            "type": "bold"
-                                        }
-                                    ]
-                                }
-                            ]
-                        }
-                    ]
-                }
-            },
-            "index": "a2REX",
-            "typeName": "shape"
         },
         {
             "x": 1640,
@@ -1891,7 +1841,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "per session: turns, tool calls, corrections, prompt length, hedges, models \u00b7 per day: commits vs sessions, config diffs"
+                                    "text": "per session: turns, tool calls, corrections, prompt length, hedges, models · per day: commits vs sessions, config diffs"
                                 }
                             ]
                         }
@@ -2116,7 +2066,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "aha \u00b7 frictions (new / recurring / resolved) \u00b7 core_questions (at most 2) \u00b7 user_mood \u00b7 agent_mood \u00b7 topics \u00b7 alignment_score. Code sets: label from score bands, yesterday_changes, evidence check (quote in a key moment)."
+                                    "text": "aha · frictions (new / recurring / resolved) · core_questions (at most 2) · user_mood · agent_mood · topics · alignment_score. Code sets: label from score bands, yesterday_changes, evidence check (quote in a key moment)."
                                 }
                             ]
                         }
@@ -2527,7 +2477,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "You approve \u2192 branch",
+                                    "text": "You approve → branch",
                                     "marks": [
                                         {
                                             "type": "bold"
@@ -2893,7 +2843,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "the two modes on the same 5 days (tokens, time, corrections found, coverage, agreement) \u00b7 recall against hand labels"
+                                    "text": "the two modes on the same 5 days (tokens, time, corrections found, coverage, agreement) · recall against hand labels"
                                 }
                             ]
                         }
@@ -2993,7 +2943,7 @@
                 "scale": 1,
                 "flipX": false,
                 "flipY": false,
-                "color": "yellow",
+                "color": "green",
                 "labelColor": "black",
                 "fill": "solid",
                 "size": "s",
@@ -3008,7 +2958,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "harness_proposals (step 9)",
+                                    "text": "harness_proposals",
                                     "marks": [
                                         {
                                             "type": "bold"
@@ -3022,7 +2972,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "per friction that recurs or is severe: change needed? why \u00b7 target: a harness file (exact edit, checked by code) | you | the model \u00b7 scope and anti-overfit rules in the prompt"
+                                    "text": "per friction that recurs or is severe: change needed? why · target: a harness file (exact edit, checked by code) | you | the model · scope and anti-overfit rules in the prompt"
                                 }
                             ]
                         }
@@ -3081,7 +3031,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "dashboard (fields; you / model proposals) \u00b7 chat (through the 3 reflection tools) \u00b7 voice reads no Reflection yet"
+                                    "text": "dashboard (fields; you / model proposals) · chat (through the 3 reflection tools) · voice reads no Reflection yet"
                                 }
                             ]
                         }
@@ -3160,7 +3110,7 @@
             "typeName": "binding"
         },
         {
-            "x": 490,
+            "x": 255,
             "y": -160,
             "rotation": 0,
             "isLocked": false,
@@ -3480,7 +3430,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "context: instructions, the date, the session count \u00b7 max_turns ~300"
+                                    "text": "context: instructions, the date, the session count · max_turns ~300"
                                 }
                             ]
                         }
@@ -3557,7 +3507,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "typed 4k \u00b7 agent 1k \u00b7 tool output 200 \u00b7 facts as one block"
+                                    "text": "typed 4k · agent 1k · tool output 200 · facts as one block"
                                 }
                             ]
                         }
@@ -3945,7 +3895,7 @@
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": "context: today's DayObservation + day facts \u00b7 max 60 turns \u00b7 trace saved"
+                                    "text": "context: today's DayObservation + day facts · max 60 turns · trace saved"
                                 }
                             ]
                         }
