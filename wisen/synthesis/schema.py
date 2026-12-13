@@ -1,6 +1,7 @@
 from typing import Annotated, Literal
 
 from pydantic import (
+    AliasChoices,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -141,15 +142,17 @@ class ProposalEvidence(BaseModel):
 
 
 class HarnessProposal(BaseModel):
-    """One friction that the Synthesizer considered, and its answer. Code checks the item
-    (wisen/synthesis/harness.py). It drops an item that fails and counts it in the trace."""
-    friction: str = Field(description="The title of the friction that this item is about.")
+    """The answer of the Synthesizer about one friction or one key moment. Code checks the item
+    (wisen/synthesis/harness.py). It drops an item that fails and counts it in the trace.
+    A Reflection stored before the rename names this field `friction`."""
+    about: str = Field(validation_alias=AliasChoices("about", "friction"), description=(
+        "What this item is about: the title of a friction of the day, or words copied from a key moment "
+        "of the day. Use … to skip text."))
     needs_change: bool = Field(description=(
-        "True when a change can prevent the friction. False when no change can."))
+        "True when a change can prevent this from costing the owner again. False when no change can."))
     reason: str = Field(description=(
-        "One or two sentences. If needs_change is true, say why the friction is recurring or severe, "
-        "and say why the target fits. If it is false, say why: one-off, best handled case by case, "
-        "already covered by a file, or a wisen bug."))
+        "One or two sentences. Say what it cost the owner and whether it recurs. "
+        "If needs_change is true, say why the target fits."))
     target: Literal["file", "owner", "model"] | None = Field(default=None, description=(
         "Use null when needs_change is false. "
         "file: an exact edit to one instruction file. "
@@ -169,7 +172,7 @@ class HarnessProposal(BaseModel):
         "Only for target owner or model. One or two sentences. Write what to do, as an instruction. "
         "Write it so that tomorrow's Reflection can check whether it happened."))
     evidence: list[ProposalEvidence] = Field(default_factory=list, description=(
-        "Only when needs_change is true. One to three quotes that show the friction, each with its date."))
+        "Only when needs_change is true. One to three quotes that show the cost, each with its date."))
 
 
 class YesterdayChange(BaseModel):
@@ -259,9 +262,8 @@ class ReflectionDraft(BaseModel):
     topics: list[Topic] = Field(description="The topics of the day. Start from topics_raw. There is no limit on the count.")
     alignment_score: float = Field(ge=0.0, le=1.0, description=_score_description())
     harness_proposals: list[HarnessProposal] = Field(description=(
-        "One item for each friction that is recurring or severe. Add an item with needs_change false "
-        "when no change is needed: a no is an answer. Use an empty list when no friction is worth a change. "
-        "Put the item with the best change first: it is the experiment for today."))
+        "One item for each friction of the day that is not resolved. Add one item for each key moment "
+        "that holds a rule or a root cause. Put the item with the best change first: it is the experiment for today."))
 
 
 class Reflection(ReflectionDraft):
@@ -350,7 +352,7 @@ class CloudProposalEvidence(ProposalEvidence):
 class CloudHarnessProposal(BaseModel):
     """A harness proposal as it leaves the machine. It has no old_text and no new_text: the exact
     edit goes in the proposal packet of the file change (wisen/packets.py), not in the Reflection."""
-    friction: Label
+    about: Annotated[Quote, Field(validation_alias=AliasChoices("about", "friction"))]
     needs_change: bool
     reason: Text
     target: Literal["file", "owner", "model"] | None = None

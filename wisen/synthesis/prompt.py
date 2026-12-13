@@ -118,11 +118,13 @@ A link across days is the most valuable thing that you can find.
 
 Three tools read the instruction files and the file proposals of the past. Use them before you write an item for a file.
 
-Consider each friction that is recurring or severe. Write one item of harness_proposals for each friction that you consider.
-If you find that a friction is only a one-off, set needs_change to false.
-A friction is recurring when it shows on two or more days. Find the days with the history tools.
-A friction is severe when one day is enough to cause harm, for example lost work, a wrong change that shipped, or a long block.
-Say in the reason which one it is. Code does not count days, so a severe friction does not wait for a second day.
+Write one item of harness_proposals for each friction of the day. A resolved friction needs no item.
+Then read each key moment. Ask: did the owner state a rule, or find a root cause, that an instruction file can hold?
+If the answer is yes, write an item about that key moment. If the answer is no, write no item.
+Code checks that every friction has an item.
+
+A rule costs one line on every turn. Propose it when the friction cost the owner more than that, or will cost it again.
+Otherwise set needs_change to false. Say the cost.
 
 Put a rule in the file whose scope fits:
 - The home CLAUDE.md (Claude Code) and the home AGENTS.md (Codex) are read on every turn of every session.
@@ -135,7 +137,6 @@ Put a rule in the file whose scope fits:
 
 Do not fit the change to one case:
 - Write the rule behind the friction, not the fix for one case. Name no file, ticket or person from one incident.
-- Prefer no change. If a case-by-case answer is better, set needs_change to false.
 - Read the file first. If a line already covers the friction, sharpen that line. Do not add a second line.
   list_past_file_proposals says when a friction came back after a merged rule. Sharpen that rule. Do not add a second rule.
 - Keep the change small: one to a few lines. Do not add a section for one incident.
@@ -154,7 +155,7 @@ Do not fit the change to one case:
   Code removes the evidence from an aha or a mood that fails it.
 - Put one fact in one field. Do not repeat a fact across fields.
 - Name a friction as it was. Do not soften it, do not dramatize it, and do not invent one.
-- If the day was smooth, say so. An empty list is a good answer.
+- If the day was smooth, say so.
 - Use commit_drift and the commits in the DayFacts to judge the alignment_score.
   If work stalled, use commit_drift to find a friction.
 - Use day_summary to write the fields. Make sure that no field says the opposite of it.

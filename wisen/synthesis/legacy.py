@@ -21,7 +21,10 @@ What maps, and from where. All of it is copied by code; no model is involved:
                        and it named no model change. Its old target (claude-md, agents-md, mcp-config,
                        prompt-style, workflow) is counted in the stats and then dropped.
 
-What has no source stays empty. On every converted proposal `friction` is "" and `evidence` is []
+A fourth stage renames the field `friction` of every harness proposal to `about`, because an item may now
+start from a key moment. The value is copied as it is.
+
+What has no source stays empty. On every converted proposal `about` is "" and `evidence` is []
 (a recommendation named no friction and quoted nothing; nothing is invented). `evidence_turn_id` is ""
 on every converted item (an id is never invented for an old day), `recurring_days` is empty,
 `why_now` is "". Plan step 13 gives every friction without one an id and a chain of its own
@@ -53,7 +56,8 @@ def _mood(old: dict) -> dict:
 
 def is_old(doc: dict) -> bool:
     return (any(key in doc for key in REMOVED) or "recommendations" in doc
-            or any(not f.get("friction_id") for f in doc.get("frictions") or []))
+            or any(not f.get("friction_id") for f in doc.get("frictions") or [])
+            or any("friction" in h for h in doc.get("harness_proposals") or []))
 
 
 def convert(doc: dict, stats: Counter | None = None) -> dict:
@@ -66,6 +70,8 @@ def convert(doc: dict, stats: Counter | None = None) -> dict:
         out["harness_proposals"] = _proposals(out.pop("recommendations") or [], stats)
     if any(not f.get("friction_id") for f in out.get("frictions") or []):
         out["frictions"] = _chain_ids(out, stats)
+    if any("friction" in h for h in out.get("harness_proposals") or []):
+        out["harness_proposals"] = _about(out["harness_proposals"], stats)
     stats["docs"] += 1
     return out
 
@@ -83,6 +89,12 @@ def _chain_ids(doc: dict, stats: Counter) -> list[dict]:
     return frictions
 
 
+def _about(items: list[dict], stats: Counter) -> list[dict]:
+    """The item field `friction` is now `about`: a friction title or a key-moment quote. The value is unchanged."""
+    stats["harness_proposals_about"] += len(items)
+    return [{("about" if key == "friction" else key): value for key, value in h.items()} for h in items]
+
+
 def _proposals(recommendations: list[dict], stats: Counter) -> list[dict]:
     """One owner item for each recommendation that has an action."""
     items = []
@@ -91,7 +103,7 @@ def _proposals(recommendations: list[dict], stats: Counter) -> list[dict]:
         if not (r.get("action") or "").strip():
             stats["recommendations_left_out"] += 1
             continue
-        items.append({"friction": "", "needs_change": True, "reason": r.get("reason", ""), "target": "owner",
+        items.append({"about": "", "needs_change": True, "reason": r.get("reason", ""), "target": "owner",
                       "change": r["action"], "evidence": []})
     stats["harness_proposals"] += len(items)
     return items

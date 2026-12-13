@@ -58,7 +58,7 @@ SAMPLE_REFLECTION = {
     "alignment_score": 0.62,
     "alignment_label": "mild-friction",
     "harness_proposals": [{
-        "friction": "Summary comments removed by hand again",
+        "about": "Summary comments removed by hand again",
         "needs_change": True,
         "reason": "The friction shows on four days. A rule in CLAUDE.md reaches every session, and a correction in chat reaches one.",
         "target": "file",
@@ -66,7 +66,7 @@ SAMPLE_REFLECTION = {
         "scope_reason": "Every task in this repo writes functions, so every turn needs the rule.",
         "evidence": [{"date": "2026-07-20", "quote": "stop writing summary comments"}],
     }, {
-        "friction": "Summary comments removed by hand again",
+        "about": "Summary comments removed by hand again",
         "needs_change": True,
         "reason": "You give the rule in chat after the agent has started, so it applies to one session only.",
         "target": "owner",

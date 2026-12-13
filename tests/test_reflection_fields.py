@@ -233,7 +233,7 @@ def test_conversion_maps_what_maps_and_invents_nothing():
     Reflection.model_validate({k: v for k, v in new.items() if k != "synthesized_at"})
     assert not set(REMOVED) & set(new) and new["synthesized_at"] == OLD["synthesized_at"]
     assert "recommendations" not in new and new["date"] == "2026-07-04"
-    assert new["harness_proposals"] == [{"friction": "", "needs_change": True, "reason": "Duplicate.",
+    assert new["harness_proposals"] == [{"about": "", "needs_change": True, "reason": "Duplicate.",
                                          "target": "owner", "change": "Remove one hook.", "evidence": []}]
     assert stats["recommendation_claude-md"] == 1 and stats["harness_proposals"] == 1
     assert new["aha"]["title"] == "One hook ran from two settings files and…"
@@ -291,6 +291,21 @@ def test_opening_a_store_converts_every_reflection_once():
     print("✓ store: opening an old file converts the Reflections of every user, once")
 
 
+def test_a_file_at_the_version_before_the_rename_gets_about_after_a_backup():
+    import io
+    from contextlib import redirect_stdout
+    doc = {**convert(OLD), "harness_proposals": [{"friction": "Two hooks", "needs_change": False, "reason": "r"}]}
+    path = _old_store([("local", doc)], version=len(MIGRATIONS) - 1)
+    out = io.StringIO()
+    with redirect_stdout(out):
+        (stored,) = asyncio.run(SqliteStore(path, "local").list_reflections())
+    assert stored["harness_proposals"] == [{"about": "Two hooks", "needs_change": False, "reason": "r"}]
+    assert "the database before the change is saved as" in out.getvalue()
+    assert len(list(path.parent.glob("wisen.db.bak-core*"))) == 1
+    Reflection.model_validate({k: v for k, v in stored.items() if k != "synthesized_at"})
+    print("✓ store: the field friction of a harness proposal becomes about, once, after a backup")
+
+
 def test_the_database_is_copied_before_the_conversion_and_only_when_there_is_something_to_convert():
     import io
     from contextlib import redirect_stdout
@@ -339,9 +354,9 @@ def test_recommendations_become_harness_proposals_in_a_store_at_the_previous_ver
     (doc,) = asyncio.run(store.list_reflections())
     assert "recommendations" not in doc
     assert doc["harness_proposals"] == [
-        {"friction": "", "needs_change": True, "reason": "Duplicate.", "target": "owner",
+        {"about": "", "needs_change": True, "reason": "Duplicate.", "target": "owner",
          "change": "Remove one hook.", "evidence": []},
-        {"friction": "", "needs_change": True, "reason": "Fewer redos.", "target": "owner",
+        {"about": "", "needs_change": True, "reason": "Fewer redos.", "target": "owner",
          "change": "Review in the morning.", "evidence": []}]               # the one with no action is left out
     Reflection.model_validate({k: v for k, v in doc.items() if k != "synthesized_at"})
     CloudReflection.model_validate(doc)
