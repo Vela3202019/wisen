@@ -310,17 +310,23 @@ def test_packet_id_is_stable_content_hash():
 
 def test_replay_verdict_leaves_as_counts():
     """The replay agent's verdict goes up with the move that ends the replay. It is counts and a verdict; the
-    behavior check, the case turn and the agent's notes stay on the laptop, and the one text field is redacted."""
+    behavior check, the case turn, the agent's notes and the reason's detail stay on the laptop; the reason is a code."""
     from wisen.packets import proposal_update_packet
-    card = {"verdict": "could not test", "reason": f"no case could be built; mail {EMAIL} key {FAKE_KEY}",
+    card = {"verdict": "could not test", "reason": "no_targeted_case",
             "cases": [{"cohort": "targeted", "a": [1, 5], "b": [4, 5], "dropped": 0}], "not_built": 1, "runs_used": 10}
     update = {"proposal_id": "a" * 32, "request_id": "replayed:" + "b" * 32, "from_state": "replaying",
               "to_state": "applied", "at": "2026-12-12T10:00:00+00:00", "branch": None, "note": None, "measure": None,
               "replay": card}
     packet = proposal_update_packet(update, user="local")
-    body = json.dumps(packet)
-    assert EMAIL not in body and FAKE_KEY not in body and packet["replay"]["cases"][0]["b"] == [4, 5]
+    assert packet["replay"]["reason"] == "no_targeted_case" and packet["replay"]["cases"][0]["b"] == [4, 5]
     egress.check(packet)
+    for free_text in (f"no case could be built; mail {EMAIL}", f"path {ABS_PATH} key {FAKE_KEY}"):
+        try:
+            proposal_update_packet({**update, "replay": {**card, "reason": free_text}}, user="local")
+        except egress.EgressRejected as e:
+            assert EMAIL not in str(e) and FAKE_KEY not in str(e)
+            continue
+        raise AssertionError("a free-text reason left the machine")
     for field, value in (("check", "CANARY_REPLAY_CHECK"), ("notes", "CANARY_REPLAY_NOTES"), ("turn_id", "CANARY_TURN")):
         for bad in ({**card, field: value}, {**card, "cases": [{**card["cases"][0], field: value}]}):
             try:
@@ -329,7 +335,7 @@ def test_replay_verdict_leaves_as_counts():
                 assert value not in str(e)
                 continue
             raise AssertionError(f"a replay with an off-schema {field} left the machine")
-    print("✓ egress: the replay verdict leaves as counts; its reason is redacted; any other field is rejected")
+    print("✓ egress: the replay verdict leaves as counts and a reason code; free text and any other field are rejected")
 
 
 def test_rejected_doc_is_skipped_without_its_text():

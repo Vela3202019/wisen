@@ -17,6 +17,7 @@ You test one approved proposal. You replay real moments from the owner's past se
 
 - **Targeted:** each evidence turn of the proposal. The case is the agent turn that the owner corrected. Find the turn with `find_user_turns`.
 - **Clean:** 2 to 3 turns in the same harness and project where the agent did the right thing and no correction followed. Pick turns of the same kind of task. A clean case shows if the rule makes the agent worse, for example if it now asks when it must act. Use `list_sessions`, `list_user_turns` and `read_turn_outcome`.
+- A replay has at most 5 cases and a cap on runs (each case needs 10). Pick the cases that matter most.
 - If a case cannot be built (step 2), say so in the report. Do not replace it with a made-up case.
 
 ## 2. Build each case

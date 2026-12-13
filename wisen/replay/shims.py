@@ -11,14 +11,17 @@ answer from the record, the clock stands still. They sit first on PATH in every 
 """
 import json
 import os
+import re
 import shlex
 import stat
 from datetime import datetime
 from pathlib import Path
 
+# The commands that reach services beyond the machine. A local command is never answered from the record: the
+# recording holds what it printed after the cut, and a replay may not know that.
 NETWORK_TOOLS = ("gh", "vercel", "curl", "wget", "ssh", "scp", "rsync", "aws", "gcloud", "az", "fly", "heroku",
-                 "netlify", "supabase", "stripe", "asana", "op", "docker", "npm", "pnpm", "yarn", "pip", "pip3",
-                 "brew")
+                 "netlify", "supabase", "stripe", "asana", "op")
+_OUTSIDE = re.compile(r"(?:^|[|;&(`\n]|\$\()\s*(?:\w+=\S*\s+)*(?:\S*/)?(?:" + "|".join(NETWORK_TOOLS) + r")(?=\s|$)")
 
 _SHIM = '''#!/usr/bin/env python3
 import json, os, sys, time
@@ -48,6 +51,11 @@ print(t.strftime(fmt) if fmt else t.strftime("%a %b %e %H:%M:%S %Z %Y"))
 '''
 
 _SLEEP = "#!/bin/sh\nexit 0\n"
+
+
+def uses_outside_tool(command: str) -> bool:
+    """Does the command run an outside tool, alone or in a pipeline?"""
+    return _OUTSIDE.search(command) is not None
 
 
 def simple_argv(command: str) -> list[str] | None:

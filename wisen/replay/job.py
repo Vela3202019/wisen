@@ -77,38 +77,49 @@ def change_for(target: str, diff: str) -> Change:
     return Change(target, t.path, t.is_home, str(t.live_file()), diff, file_before)
 
 
-def preflight() -> str | None:
-    """Why no replay may start, or None. Code checks both completely."""
+def preflight() -> tuple[str, str] | None:
+    """(reason code, detail) why no replay may start, or None. Code checks both completely."""
     if os.environ.get("ANTHROPIC_API_KEY"):
-        return "ANTHROPIC_API_KEY is set; a replay runs on the subscription and never on an API key"
+        return "key_set", "ANTHROPIC_API_KEY is set; a replay runs on the subscription and never on an API key"
     if not sandbox.available():
-        return f"{sandbox.SANDBOX_EXEC} is missing; a replay shell call cannot be sealed on this machine"
+        return "no_sandbox", f"{sandbox.SANDBOX_EXEC} is missing; a replay shell call cannot be sealed on this machine"
     return None
 
 
 async def replay_once(store: SqliteStore, proposal_id: str, payload: dict, target: str) -> dict:
-    """One replay, in a fresh scratch folder. Returns its report."""
+    """One replay, in a fresh scratch folder. Returns its report. Never raises: whatever goes wrong is a report of
+    `could not test`, so the branch is never stranded in `replaying`."""
+    try:
+        return await _replay_once(store, proposal_id, payload, target)
+    except Exception as e:  # noqa: BLE001  the job's edge: any failure is a verdict, not a stuck proposal
+        return report.could_not_test(proposal_id, "agent_failed", f"the replay failed: {type(e).__name__}: {e}",
+                                     cap=run_cap())
+
+
+async def _replay_once(store: SqliteStore, proposal_id: str, payload: dict, target: str) -> dict:
     cap = run_cap()
     if not enabled():
-        return report.could_not_test(proposal_id, "replay is switched off ([replay].enabled)", cap=cap)
-    if (why := preflight()) is not None:
-        return report.could_not_test(proposal_id, why, cap=cap)
+        return report.could_not_test(proposal_id, "replay_off", "replay is switched off ([replay].enabled)", cap=cap)
+    if (refused := preflight()) is not None:
+        return report.could_not_test(proposal_id, *refused, cap=cap)
     scratch = scratch_root() / proposal_id
     shutil.rmtree(scratch, ignore_errors=True)
     (scratch / "cases").mkdir(parents=True)
     try:
         change = await asyncio.to_thread(change_for, target, payload["diff"])
     except (Refused, GitError) as e:
-        return report.could_not_test(proposal_id, f"the proposal's file cannot be read: {e}", cap=cap)
+        return report.could_not_test(proposal_id, "file_unreadable", f"the proposal's file cannot be read: {e}",
+                                     cap=cap)
     replay = Replay(proposal_id, payload, change, sessions_source(), ReflectionTools(store), scratch, cap,
                     runner_for=lambda source: runner_for(source), prepare=lambda *a: prepare(*a),
                     problem=lambda *a: problem(*a))
     try:
         await run_agent(replay)
     except RuntimeError as e:
-        return report.could_not_test(proposal_id, f"the replay agent failed: {e}", replay.runs_used, cap)
+        return report.could_not_test(proposal_id, "agent_failed", f"the replay agent failed: {e}", replay.runs_used,
+                                     cap)
     if replay.written is None:
-        return report.could_not_test(proposal_id, "the replay agent ended without writing a report",
+        return report.could_not_test(proposal_id, "no_report", "the replay agent ended without writing a report",
                                      replay.runs_used, cap)
     return replay.written
 

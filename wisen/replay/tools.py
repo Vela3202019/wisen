@@ -197,20 +197,26 @@ class Replay:
             raise ToolError(f"lock_behavior_check for {case_id} first: no run starts without a locked check")
         if any(r["case"] == case_id and r["arm"] == arm for r in self.runs.values()):
             raise ToolError(f"case {case_id} arm {arm} has run already")
-        if self.runs_used + RUNS_PER_ARM > self.cap:
-            raise ToolError(f"the cap of {self.cap} runs is reached ({self.runs_used} used)")
+        # The first arm of a case must leave room for the other: a case with one arm only tests nothing.
+        other_ran = any(r["case"] == case_id for r in self.runs.values())
+        need = RUNS_PER_ARM if other_ran else 2 * RUNS_PER_ARM
+        if self.runs_used + need > self.cap:
+            raise ToolError(f"the cap of {self.cap} runs is reached ({self.runs_used} used): a case needs "
+                            f"{need} more")
         meta = c["meta"]
         if why := self.problem(meta["source"], raw.RecordedModel(**meta["model"])):
             raise ToolError(f"cannot run: {why}")
-        lines = []
-        for k in range(RUNS_PER_ARM):
-            run_id = "r" + hashlib.sha256(f"{self.proposal_id}:{case_id}:{arm}:{k}".encode()).hexdigest()[:8]
-            self.runs_used += 1
-            run_dir = self.scratch / "runs" / run_id
+        case_root = self.scratch / "cases" / case_id
+        ids = [("r" + hashlib.sha256(f"{self.proposal_id}:{case_id}:{arm}:{k}".encode()).hexdigest()[:8])
+               for k in range(RUNS_PER_ARM)]
+        for run_id in ids:
             self.runs[run_id] = {"case": case_id, "arm": arm, "status": "running", "contaminated": None, "answer": None}
-            self.save()
+        self.runs_used += RUNS_PER_ARM
+        self.save()
+
+        async def one(run_id: str) -> str:
+            run_dir = self.scratch / "runs" / run_id
             try:
-                case_root = self.scratch / "cases" / case_id
                 await asyncio.to_thread(self.prepare, case_root, arm, run_dir)
                 trace = await asyncio.to_thread(self.runner_for(meta["source"]).run, case_root, run_dir, arm)
             except Exception as e:  # noqa: BLE001  a run that cannot start is a failed run, not a failed replay
@@ -218,12 +224,14 @@ class Replay:
             self.traces[run_id] = trace
             self.runs[run_id]["status"] = trace.status
             self.runs[run_id]["tokens"] = trace.tokens
-            (run_dir.parent / f"{run_id}.trace.json").write_text(json.dumps(
+            (self.scratch / "runs" / f"{run_id}.trace.json").write_text(json.dumps(
                 {"status": trace.status, "error": trace.error, "reply": trace.reply, "reasoning": trace.reasoning,
                  "tool_calls": [{"name": t.name, "input": t.input, "result": t.result} for t in trace.tool_calls]}))
             self.save()
-            lines.append(f"{run_id}: {trace.status}" + (f" ({trace.error})" if trace.error else ""))
-        return "\n".join(lines)
+            return f"{run_id}: {trace.status}" + (f" ({trace.error})" if trace.error else "")
+
+        # The 5 runs go side by side, so one tool call lasts about as long as one run.
+        return "\n".join(await asyncio.gather(*(one(i) for i in ids)))
 
     def _trace(self, run_id: str) -> runners.RunTrace:
         self._run(run_id)
@@ -280,7 +288,7 @@ class Replay:
             return await getattr(self, name)(**args)
         except ToolError as e:
             return f"error: {e}"
-        except (TypeError, ValueError, OSError) as e:
+        except Exception as e:  # noqa: BLE001  the tool boundary: a bad call or a bad file is text for the agent
             return f"error: {type(e).__name__}: {e}"
 
 

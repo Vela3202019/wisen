@@ -111,9 +111,9 @@ case from the real session file:
   prompt and the model that the session recorded (no record, no case);
 - a clone of the project's repo that holds only the history up to that moment, no
   ref, a remote that cannot be reached, plus the files the session had written;
-- the shell commands the original turn ran, answered from the record, and shims
-  for outside tools (`gh`, `vercel`, ...) that answer only what was recorded;
-  `date` stands at the cut.
+- shims for outside tools (`gh`, `vercel`, `curl`, ...) that answer only what the
+  original turn recorded for the same call; every other command runs for real
+  inside the seal; `date` stands at the cut.
 
 Each case then runs 5 times with the harness files as they were (arm A) and 5
 times with the proposal applied (arm B), in the harness of the original session

@@ -72,11 +72,15 @@ def read_lines(path: str) -> list[str]:
 
 
 def _parse(line: str) -> dict:
+    """One line as a dict; a line that is not JSON, or not an object, or whose `message` or `attachment` is not an
+    object, is read as an empty one (connectors skip malformed lines silently)."""
     try:
         d = json.loads(line)
     except json.JSONDecodeError:
         return {}
-    return d if isinstance(d, dict) else {}
+    if not isinstance(d, dict):
+        return {}
+    return {k: ({} if k in ("message", "attachment") and not isinstance(v, dict) else v) for k, v in d.items()}
 
 
 def _blocks(content) -> list[dict]:

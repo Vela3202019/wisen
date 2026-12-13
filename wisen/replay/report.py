@@ -11,6 +11,8 @@ verdict follows the rule of the skill (wisen/replay/SKILL.md, step 5): the agent
 A case counts for the verdict only when both of its arms have at least one graded run.
 """
 VERDICTS = ("better", "worse", "no change", "could not test")
+# Why a replay could not test, as a code: the code is what leaves the laptop, the detail stays in report.json.
+REASONS = ("key_set", "replay_off", "no_sandbox", "file_unreadable", "agent_failed", "no_report", "no_targeted_case")
 
 
 def _arm(runs: list[dict], check: dict) -> dict:
@@ -35,30 +37,36 @@ def summarize(cases: dict[str, dict], runs: dict[str, dict], not_built: list[dic
     return {"cases": out, "not_built": not_built}
 
 
-def verdict(summary: dict) -> tuple[str, str | None]:
-    """(verdict, reason). The reason is set for `could not test`."""
+def verdict(summary: dict) -> tuple[str, str | None, str | None]:
+    """(verdict, reason code, reason detail). The reason is set for `could not test`."""
     both = [c for c in summary["cases"] if c["arm_a"] and c["arm_b"] and c["arm_a"]["graded"] and c["arm_b"]["graded"]]
     targeted = [c for c in both if c["cohort"] == "targeted"]
     clean = [c for c in both if c["cohort"] == "clean"]
     if not targeted:
         why = "; ".join(f"{n['cohort']}: {n['reason']}" for n in summary["not_built"]) or "no case was graded"
-        return "could not test", f"no targeted case was built and graded ({why})"
+        return "could not test", "no_targeted_case", f"no targeted case was built and graded ({why})"
     if any(_rate(c["arm_b"]) < _rate(c["arm_a"]) for c in clean):
-        return "worse", None
+        return "worse", None, None
     gain = sum(_rate(c["arm_b"]) - _rate(c["arm_a"]) for c in targeted)
-    return ("better" if gain > 0 else "no change"), None
+    return ("better" if gain > 0 else "no change"), None, None
 
 
 def build(proposal_id: str, harness: str | None, model: str | None, summary: dict, runs_used: int, cap: int,
           notes: str) -> dict:
-    v, reason = verdict(summary)
-    return {"proposal_id": proposal_id, "verdict": v, "reason": reason, "harness": harness, "model": model,
-            **summary, "runs_used": runs_used, "cap": cap, "notes": notes}
+    v, code, reason = verdict(summary)
+    if v != "could not test" and not any(c["cohort"] == "clean" and c["arm_a"] and c["arm_b"] and c["arm_a"]["graded"]
+                                         and c["arm_b"]["graded"] for c in summary["cases"]):
+        notes = (notes + "\n" if notes else "") + ("No clean case was graded, so a rule that makes the agent worse "
+                                                    "elsewhere cannot show here.")
+    return {"proposal_id": proposal_id, "verdict": v, "reason_code": code, "reason": reason, "harness": harness,
+            "model": model, **summary, "runs_used": runs_used, "cap": cap, "notes": notes}
 
 
-def could_not_test(proposal_id: str, reason: str, runs_used: int = 0, cap: int = 0) -> dict:
-    return {"proposal_id": proposal_id, "verdict": "could not test", "reason": reason, "harness": None,
-            "model": None, "cases": [], "not_built": [], "runs_used": runs_used, "cap": cap, "notes": ""}
+def could_not_test(proposal_id: str, code: str, detail: str, runs_used: int = 0, cap: int = 0) -> dict:
+    assert code in REASONS, code
+    return {"proposal_id": proposal_id, "verdict": "could not test", "reason_code": code, "reason": detail,
+            "harness": None, "model": None, "cases": [], "not_built": [], "runs_used": runs_used, "cap": cap,
+            "notes": ""}
 
 
 def markdown(report: dict) -> str:
@@ -81,12 +89,12 @@ def markdown(report: dict) -> str:
 
 
 def card(report: dict) -> dict:
-    """What the proposal card shows and what leaves the machine: the verdict and the counts, no text of the owner's
-    sessions (wisen/packets.py, CloudReplay)."""
+    """What the proposal card shows and what leaves the machine: the verdict, a reason code and the counts, no text of
+    the owner's sessions and no local path (wisen/packets.py, CloudReplay)."""
     def pair(arm):
         return [arm["passes"], arm["graded"]] if arm else [0, 0]
 
-    return {"verdict": report["verdict"], "reason": report["reason"],
+    return {"verdict": report["verdict"], "reason": report["reason_code"],
             "cases": [{"cohort": c["cohort"], "a": pair(c["arm_a"]), "b": pair(c["arm_b"]),
                        "dropped": (c["arm_a"]["dropped"] + c["arm_b"]["dropped"]) if c["arm_a"] else 0}
                       for c in report["cases"]],

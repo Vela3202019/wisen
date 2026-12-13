@@ -243,7 +243,9 @@ class CloudReplayCase(BaseModel):
 class CloudReplay(BaseModel):
     """The replay agent's verdict on a proposal's branch, for its card (wisen/replay/report.py `card`)."""
     verdict: Literal["better", "worse", "no change", "could not test"]
-    reason: Text | None = None
+    # Why it could not test, as a code (wisen/replay/report.py REASONS): the detail stays on the laptop.
+    reason: Literal["key_set", "replay_off", "no_sandbox", "file_unreadable", "agent_failed", "no_report",
+                    "no_targeted_case"] | None = None
     cases: list[CloudReplayCase] = Field(max_length=10)
     not_built: int
     runs_used: int

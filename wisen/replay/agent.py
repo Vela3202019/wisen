@@ -64,7 +64,9 @@ def options(replay: Replay) -> ClaudeAgentOptions:
         max_turns=MAX_TURNS,
         cwd=cwd,
         cli_path=shutil.which("claude"),
-        env={"ANTHROPIC_API_KEY": ""},   # the SDK merges env over os.environ: this blanks the shell's key
+        # the SDK merges env over os.environ: this blanks every route to an API key, a gateway or a cloud account
+        env={"ANTHROPIC_API_KEY": "", "ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_BASE_URL": "",
+             "CLAUDE_CODE_USE_BEDROCK": "", "CLAUDE_CODE_USE_VERTEX": ""},
     )
 
 

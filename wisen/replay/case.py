@@ -17,6 +17,7 @@ cannot be met raises `CannotBuild` with the reason, and the agent reports the ca
 made up.
 """
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -129,6 +130,7 @@ def clone_at(src: Path, dest: Path, when: datetime, branch: str | None = None) -
         raise CannotBuild(f"could not clone the project at the cut: {e}") from None
     for ref in repo.out("for-each-ref", "--format=%(refname)").split():
         repo.run("update-ref", "-d", ref)
+    (dest / ".git" / "FETCH_HEAD").unlink(missing_ok=True)   # it names the real repo
     repo.run("remote", "add", "origin", f"{NOT_REACHABLE}/{src.name}.git")
     repo.run("config", "user.email", "replay@wisen.invalid")
     repo.run("config", "user.name", "replay")
@@ -140,13 +142,16 @@ def overlay_session_writes(world: Path, project: Path, cut_lines: list[str], sou
     edit in order. A file outside the project is left out. An edit that cannot be applied is counted, never
     guessed. Returns the counts."""
     done = {"written": 0, "edited": 0, "outside": 0, "unreplayed_edits": 0}
+    world_real = os.path.realpath(world)
     for kind, path, args in raw.written_files(source, cut_lines):
-        p = Path(path)
+        p = Path(os.path.normpath(path))
         if not p.is_absolute() or not p.is_relative_to(project):
             done["outside"] += 1
             continue
         dest = world / p.relative_to(project)
-        if ".git" in dest.relative_to(world).parts:
+        # A file is written only where its real path is inside the world: never through a link or a `..`.
+        if not os.path.realpath(dest).startswith(world_real + os.sep) or ".git" in dest.relative_to(world).parts:
+            done["outside"] += 1
             continue
         if kind == "write":
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -166,10 +171,12 @@ def overlay_session_writes(world: Path, project: Path, cut_lines: list[str], sou
 
 
 def recorded_commands(source: str, lines: list[str], start: int) -> dict[str, str]:
-    """The shell commands the original agent ran in the turn that starts at line `start`, with their output."""
+    """The outside-tool commands (`gh`, `vercel`, ...) the original agent ran in the turn that starts at line `start`,
+    with their output. A local command is left out: what it printed after the cut is not known at the cut."""
     shell = raw.shell_name(source)
     return {c: call.result or "" for call in raw.outcome(source, lines, start).tool_calls
-            if call.name == shell and (c := raw.command_of(call)) and call.result is not None}
+            if call.name == shell and (c := raw.command_of(call)) and call.result is not None
+            and shims.uses_outside_tool(c)}
 
 
 def _arm_dirs(case_root: Path) -> dict[str, Path]:

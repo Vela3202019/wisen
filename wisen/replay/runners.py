@@ -21,13 +21,15 @@ from pathlib import Path
 
 from wisen.evals.replay import stage_config
 from wisen.replay import enabled, raw
+from wisen.replay.sandbox import BILLING_PREFIXES, control_dir
 
 RUN_TIMEOUT_S = 900
 TOOL_CAP = 60
 PI_AUTH = Path.home() / ".pi" / "agent" / "auth.json"
 GUARD = Path(__file__).with_name("guard.ts")
 # Where the owner's later sessions and wisen's own data live: a run reads none of them.
-HISTORY_DIRS = (".claude/projects", ".pi/agent/sessions", ".wisen", ".codex/sessions")
+HISTORY_DIRS = (".claude/projects", ".claude/history.jsonl", ".claude/file-history", ".claude/todos",
+                ".pi/agent/sessions", ".wisen", ".codex", ".gemini", ".cursor", ".local/share/opencode")
 
 
 @dataclass
@@ -67,10 +69,16 @@ def prepare_run(case_root: Path, arm: str, run_dir: Path, cap: int = TOOL_CAP, s
     case = json.loads((case_root / "case.json").read_text())
     arm_dir = case_root / "arms" / arm
     run_dir.mkdir(parents=True)
+    ctl = control_dir(run_dir)
+    ctl.mkdir()
     world = run_dir / "world"
     shutil.copytree(case_root / "world", world, symlinks=True)
-    if (arm_dir / "overlay" / "world").is_dir():
-        shutil.copytree(arm_dir / "overlay" / "world", world, symlinks=True, dirs_exist_ok=True)
+    overlay = arm_dir / "overlay" / "world"
+    for f in overlay.rglob("*") if overlay.is_dir() else []:
+        if f.is_file() and (dest := world / f.relative_to(overlay)).is_symlink():
+            dest.unlink()    # a file of the arm is never written through a link of the clone
+    if overlay.is_dir():
+        shutil.copytree(overlay, world, symlinks=True, dirs_exist_ok=True)
     for rel in UNSEALED_CONFIG:
         (world / rel).unlink(missing_ok=True)
     config = run_dir / "config"
@@ -79,13 +87,14 @@ def prepare_run(case_root: Path, arm: str, run_dir: Path, cap: int = TOOL_CAP, s
         shutil.copytree(arm_dir / "overlay" / "config", config, dirs_exist_ok=True)
     home = Path.home()
     info = {"orig": case["project_path"], "world": str(world.resolve()), "cwd": str(world.resolve()),
-            "cap": cap, "arm": arm, "deny_read": [str((home / d).resolve()) for d in HISTORY_DIRS]}
-    (run_dir / "run.json").write_text(json.dumps(info))
+            "cap": cap, "arm": arm,
+            "deny_read": [case["project_path"], *(str((home / d).resolve()) for d in HISTORY_DIRS)]}
+    (ctl / "run.json").write_text(json.dumps(info))
     return info
 
 
 def _env(extra: dict[str, str]) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "SSH_AUTH_SOCK")}
+    env = {k: v for k, v in os.environ.items() if k != "SSH_AUTH_SOCK" and not k.startswith(BILLING_PREFIXES)}
     env.update(extra)
     return env
 
@@ -99,7 +108,7 @@ class ClaudeCodeRunner:
 
     def command(self, case_root: Path, run_dir: Path, arm: str, python: str = sys.executable) -> tuple[list[str], dict]:
         case = json.loads((case_root / "case.json").read_text())
-        info = json.loads((run_dir / "run.json").read_text())
+        info = json.loads((control_dir(run_dir) / "run.json").read_text())
         hook = f"{python} -m wisen.replay.hook {case_root} {run_dir}"
         settings = {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook}]}]}}
         # The arm's cut session goes where Claude Code looks for the session of this working folder.
@@ -152,7 +161,10 @@ class ClaudeCodeRunner:
 
     def run(self, case_root: Path, run_dir: Path, arm: str) -> RunTrace:
         argv, env = self.command(case_root, run_dir, arm)
-        return _spawn(argv, env, Path(json.loads((run_dir / "run.json").read_text())["cwd"]), self.parse)
+        try:
+            return _spawn(argv, env, Path(json.loads((control_dir(run_dir) / "run.json").read_text())["cwd"]), self.parse)
+        finally:
+            (run_dir / "config" / ".credentials.json").unlink(missing_ok=True)   # the login does not stay on disk
 
 
 class PiRunner:
@@ -160,7 +172,7 @@ class PiRunner:
 
     def command(self, case_root: Path, run_dir: Path, arm: str, python: str = sys.executable) -> tuple[list[str], dict]:
         case = json.loads((case_root / "case.json").read_text())
-        info = json.loads((run_dir / "run.json").read_text())
+        info = json.loads((control_dir(run_dir) / "run.json").read_text())
         m = case["model"]
         session = run_dir / "session.jsonl"
         shutil.copy(case_root / "arms" / arm / "session.jsonl", session)
@@ -211,7 +223,7 @@ class PiRunner:
 
     def run(self, case_root: Path, run_dir: Path, arm: str) -> RunTrace:
         argv, env = self.command(case_root, run_dir, arm)
-        return _spawn(argv, env, Path(json.loads((run_dir / "run.json").read_text())["cwd"]), self.parse)
+        return _spawn(argv, env, Path(json.loads((control_dir(run_dir) / "run.json").read_text())["cwd"]), self.parse)
 
 
 def _spawn(argv: list[str], env: dict, cwd: Path, parse) -> RunTrace:

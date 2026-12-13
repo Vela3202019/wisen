@@ -550,10 +550,16 @@ const updatedAt = () => `updated ${new Date().toLocaleTimeString([], {hour:"nume
 
 // The replay agent's verdict on a branch, as counts: passes of graded runs in arm A (the harness as it was)
 // and arm B (with the proposal), per case. No text of the owner's sessions leaves the laptop.
+const REPLAY_REASONS = {
+  key_set: "an API key is set on the laptop", replay_off: "replay is switched off",
+  no_sandbox: "this laptop cannot seal the run", file_unreadable: "the file could not be read",
+  agent_failed: "the replay agent failed", no_report: "the replay agent wrote no report",
+  no_targeted_case: "no case could be built and graded",
+};
 function replayLine(r) {
   if (!r) return "";
   const cases = (r.cases || []).map(c => `${c.cohort} ${c.a[0]}/${c.a[1]} → ${c.b[0]}/${c.b[1]}`).join(" · ");
-  const why = r.verdict === "could not test" && r.reason ? ` (${esc(r.reason)})` : "";
+  const why = r.verdict === "could not test" && r.reason ? ` (${esc(REPLAY_REASONS[r.reason] || r.reason)})` : "";
   const dropped = (r.cases || []).reduce((n, c) => n + c.dropped, 0);
   return `<p class="meta"><b>Replay: ${esc(r.verdict)}</b>${why}${cases ? ` · ${esc(cases)}` : ""}`
     + `${dropped ? ` · ${dropped} runs dropped` : ""} · ${r.runs_used} runs</p>`;

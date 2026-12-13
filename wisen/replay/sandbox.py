@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+# Environment that points a Claude run at an API key, a gateway or a cloud account instead of the subscription.
+BILLING_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_USE_")
 TIMEOUT_S = 120
 # `(param "SCRATCH")` is bound by `-D SCRATCH=...`, so no path is ever pasted into the profile text.
 PROFILE = """\
@@ -36,6 +38,10 @@ class SandboxUnavailable(RuntimeError):
     pass
 
 
+def control_dir(run_dir: Path) -> Path:
+    return run_dir.with_name(run_dir.name + ".ctl")
+
+
 def available() -> bool:
     return os.access(SANDBOX_EXEC, os.X_OK)
 
@@ -47,8 +53,14 @@ class CaseDir:
     scratch: Path       # the run's folder: the one place the agent under test may write to
 
     @property
+    def ctl(self) -> Path:
+        """The run's control files (run.json, the tool-call count). Beside the run folder, not in it: the agent
+        under test can write the run folder, and the seal must not be in the agent's hands."""
+        return control_dir(self.scratch)
+
+    @property
     def run_info(self) -> dict:
-        f = self.scratch / "run.json"
+        f = self.ctl / "run.json"
         return json.loads(f.read_text()) if f.is_file() else {}
 
     @property
@@ -65,15 +77,23 @@ class CaseDir:
             f.write(json.dumps({"t": time.time(), "kind": kind, "detail": detail}) + "\n")
 
 
-def sandboxed_argv(scratch: Path, argv: list[str], deny_read: list[str] = ()) -> list[str]:
-    """`argv` under the sandbox. `deny_read` are folders the call may not read: the real project (the case holds its
-    state at the cut) and the places that hold the owner's later sessions."""
+def sandboxed_argv(scratch: Path, argv: list[str], deny_read: list[str] = (), allow_read: list[Path] = ()) -> list[str]:
+    """`argv` under the sandbox. `deny_read` are folders the call may not read: the real project (the case holds
+    its state at the cut) and the places that hold the owner's later sessions. The run folder and each of
+    `allow_read` stay readable even when they sit inside a denied folder (the default scratch folder is under
+    ~/.wisen); the run's login (`config/`) never is: only the harness process needs it, not a shell call."""
     if not available():
         raise SandboxUnavailable(f"{SANDBOX_EXEC} is missing: a replay shell call cannot be sealed on this machine")
-    profile, params = PROFILE, [f"SCRATCH={scratch.resolve()}"]
+    run = scratch.resolve()
+    profile, params = PROFILE, [f"SCRATCH={run}", f"LOGIN={run / 'config'}"]
     for i, folder in enumerate(deny_read):
         profile += f'(deny file-read* (subpath (param "DENY{i}")))\n'
         params.append(f"DENY{i}={Path(folder).resolve()}")
+    profile += '(allow file-read* (subpath (param "SCRATCH")))\n'
+    for i, folder in enumerate(allow_read):
+        profile += f'(allow file-read* (subpath (param "ALLOW{i}")))\n'
+        params.append(f"ALLOW{i}={Path(folder).resolve()}")
+    profile += '(deny file-read* (subpath (param "LOGIN")))\n'
     return [SANDBOX_EXEC, *[x for p in params for x in ("-D", p)], "-p", profile, *argv]
 
 
@@ -83,7 +103,7 @@ def env_for(case: CaseDir) -> dict[str, str]:
     tmp = case.scratch / "tmp"
     tmp.mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items()
-           if k not in ("ANTHROPIC_API_KEY", "SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN")}
+           if k not in ("SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN") and not k.startswith(BILLING_PREFIXES)}
     env.update(PATH=f"{case.root / 'shim'}:{env.get('PATH', '/usr/bin:/bin')}", TMPDIR=str(tmp),
                GIT_SSH_COMMAND="false", GIT_TERMINAL_PROMPT="0", REPLAY_CASE=str(case.root),
                REPLAY_LOG=str(case.log))
@@ -102,7 +122,8 @@ def run_command(case: CaseDir, command: str, cwd: Path | None = None, timeout: i
     orig, world = info.get("orig"), info.get("world")
     mapped = command.replace(orig, world) if orig and world else command
     try:
-        p = subprocess.run(sandboxed_argv(case.scratch, ["/bin/bash", "-c", mapped], info.get("deny_read", [])),
+        p = subprocess.run(sandboxed_argv(case.scratch, ["/bin/bash", "-c", mapped], info.get("deny_read", []),
+                                          [case.root]),
                            cwd=cwd or case.scratch, env=env_for(case), capture_output=True, text=True,
                            timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
@@ -114,7 +135,7 @@ def run_command(case: CaseDir, command: str, cwd: Path | None = None, timeout: i
 def main(argv: list[str]) -> int:
     import base64
     root, run, command = Path(argv[0]), Path(argv[1]), base64.b64decode(argv[2]).decode()
-    cwd = json.loads((run / "run.json").read_text())["cwd"]
-    code, out = run_command(CaseDir(root, run), command, Path(cwd))
+    case = CaseDir(root, run)
+    code, out = run_command(case, command, Path(case.run_info["cwd"]))
     sys.stdout.write(out)
     return code

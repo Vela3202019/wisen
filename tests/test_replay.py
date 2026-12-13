@@ -138,7 +138,7 @@ class FakeRunner:
 
     def run(self, case_root: Path, run_dir: Path, arm: str) -> runners.RunTrace:
         FakeRunner.ran.append((case_root.name, arm))
-        info = json.loads((run_dir / "run.json").read_text())
+        info = json.loads((sandbox.control_dir(run_dir) / "run.json").read_text())
         assert (run_dir / "world" / "app.py").read_text().startswith("FLAGS"), "the run starts in a copy of the world"
         assert not (run_dir / "world" / ".claude" / "settings.json").exists()
         if sandbox.available():
@@ -189,7 +189,7 @@ def check_case(project: Path, lines: list[str], session_file: Path) -> Path:
 
     # Recorded commands and shims.
     recorded = json.loads((root / "recorded_commands.json").read_text())
-    assert recorded == {"gh pr list --state open": "#140 remove switches", "cat app.py": "FLAGS = ['a', 'b', 'c']"}
+    assert recorded == {"gh pr list --state open": "#140 remove switches"}, "a local command is never answered from the record"
     answers = json.loads((root / "shim_answers.json").read_text())
     assert answers == {"gh": {json.dumps(["pr", "list", "--state", "open"]): "#140 remove switches"}}
     assert {"gh", "date", "sleep", "curl", "vercel"} <= set(meta["shims"])
@@ -234,7 +234,9 @@ def check_sandbox(case_root: Path) -> None:
     run.mkdir()
     world = run / "world"
     world.mkdir()
-    (run / "run.json").write_text(json.dumps({"orig": "/real/project", "world": str(world.resolve()),
+    ctl = sandbox.control_dir(run)
+    ctl.mkdir()
+    (ctl / "run.json").write_text(json.dumps({"orig": "/real/project", "world": str(world.resolve()),
                                               "cwd": str(world.resolve()), "deny_read": [str(_TMP / "secret")]}))
     (_TMP / "secret").mkdir()
     (_TMP / "secret" / "later.txt").write_text("later")
@@ -265,11 +267,100 @@ def check_sandbox(case_root: Path) -> None:
           "the clock answer; the owner's later sessions cannot be read")
 
 
+def check_seal_layout(case_root: Path) -> None:
+    """The layout of a real install: the scratch folder sits inside a folder the sandbox denies (~/.wisen). A run
+    still reads its own world, the case's shims and recorded commands, but not the login, the seal's control files'
+    write access, or the owner's other folders."""
+    denied = _TMP / "dot-wisen"
+    run = denied / "replays" / "pid" / "runs" / "r1"
+    case = denied / "replays" / "pid" / "cases" / "c1"
+    case.parent.mkdir(parents=True)
+    import shutil
+    shutil.copytree(case_root, case, symlinks=True)
+    (denied / "wisen.db").write_text("the owner's database")
+    info = runners.prepare_run(case, "A", run, stage=lambda md, st: (st.mkdir(parents=True),
+                                                                      (st / ".credentials.json").write_text("TOKEN")))
+    info["deny_read"] += [str(denied)]
+    (sandbox.control_dir(run) / "run.json").write_text(json.dumps(info))
+    real_project = json.loads((case / "case.json").read_text())["project_path"]
+    assert info["deny_read"][0] == real_project and any(d.endswith("/.wisen") for d in info["deny_read"])
+    if not sandbox.available():
+        return
+    c = sandbox.CaseDir(case, run)
+    world = Path(info["cwd"])
+    _, out = sandbox.run_command(c, "cat app.py; gh pr list --state open; date -u +%H", world)
+    assert "FLAGS" in out and "#140" in out and out.strip().endswith("11"), out   # world, record and shims readable
+    _, out = sandbox.run_command(c, f"cat {denied}/wisen.db 2>&1", world)
+    assert "Operation not permitted" in out, "the rest of the denied folder is still closed"
+    _, out = sandbox.run_command(c, "cat ../config/.credentials.json 2>&1", world)
+    assert "Operation not permitted" in out and "TOKEN" not in out, "the run's login is not readable from a shell call"
+    ctl = sandbox.control_dir(run)
+    for victim in (ctl / "run.json", ctl / "tool_calls"):
+        _, out = sandbox.run_command(c, f"echo '{{}}' > {victim} 2>&1", world)
+        assert "Operation not permitted" in out, f"the agent can write {victim.name}"
+    assert json.loads((ctl / "run.json").read_text())["cap"] == info["cap"]
+    spelled = f"{Path(real_project).parent}/./{Path(real_project).name}"   # not the literal path the mapping knows
+    _, out = sandbox.run_command(c, f"ls {spelled} 2>&1", world)
+    assert "Operation not permitted" in out, "the real project is closed to a shell call"
+    # The hook agrees: the world is readable, the login is not, the control files are not writable.
+    ev = lambda tool, **a: hook.decide({"tool_name": tool, "tool_input": a}, case, run)["hookSpecificOutput"]["permissionDecision"]
+    assert ev("Read", file_path=str(world / "app.py")) == "allow"
+    assert ev("Read", file_path=str(run / "config" / ".credentials.json")) == "deny"
+    assert ev("Write", file_path=str(ctl / "run.json"), content="{}") == "deny"
+    assert ev("Read", file_path=str(denied / "wisen.db")) == "deny"
+    assert ev("Glob", pattern=f"{denied}/**") == "deny"
+    print("✓ seal: the default scratch folder (inside a denied folder) works; the login, the real project and the "
+          "owner's other files are closed; the agent cannot write the seal's control files")
+
+
+def check_safe_overlay_and_parsing(project: Path) -> None:
+    world, outside = _TMP / "overlay-world", _TMP / "overlay-outside"
+    world.mkdir()
+    outside.mkdir()
+    (outside / "target.txt").write_text("the owner's real file\n")
+    (world / "linked.txt").symlink_to(outside / "target.txt")
+    (world / "real.txt").write_text("a b\n")
+    lines = []
+    for kind, path, args in (("w", "linked.txt", {"content": "overwritten"}), ("e", "linked.txt", {"old_string": "real", "new_string": "X"}),
+                             ("w", "../escape.txt", {"content": "x"}), ("e", "real.txt", {"old_string": "a", "new_string": "c"})):
+        block = {"type": "tool_use", "id": "i", "name": "Write" if kind == "w" else "Edit",
+                 "input": {"file_path": f"{project}/{path}", **args}}
+        lines.append(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [block]}}))
+    done = case_mod.overlay_session_writes(world, project, lines, "claude-code")
+    assert (outside / "target.txt").read_text() == "the owner's real file\n", "a write went through a link"
+    assert not (world.parent / "escape.txt").exists() and (world / "real.txt").read_text() == "c b\n"
+    assert done["outside"] == 3 and done["edited"] == 1, done
+
+    # A line whose `message` is not an object is skipped, never an error.
+    odd = ["null", "[]", json.dumps({"type": "user", "message": None}), json.dumps({"type": "user", "message": "x"}),
+           json.dumps({"type": "attachment", "attachment": 3}),
+           json.dumps({"type": "user", "message": {"role": "user", "content": "real"}})]
+    assert [u.text for u in raw.user_lines("claude-code", odd)] == ["real"]
+    assert raw.system_prompt("claude-code", odd) is None and raw.model("claude-code", odd) is None
+    assert raw.outcome("claude-code", odd, 0).tool_calls == []
+    assert [shims.uses_outside_tool(c) for c in ("gh pr list", "cat x | gh api y", "FOO=1 /opt/homebrew/bin/gh pr view 1",
+                                                 "echo gh", "cat app.py", "git log && vercel ls", "ghost run")] == \
+        [True, True, True, False, False, True, False]
+    # No key or gateway of the owner's reaches a run through the environment.
+    os.environ.update({"ANTHROPIC_AUTH_TOKEN": "t", "ANTHROPIC_BASE_URL": "https://gw", "CLAUDE_CODE_USE_BEDROCK": "1"})
+    try:
+        env = runners._env({})
+        assert not [k for k in env if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_"))], env
+        assert not [k for k in sandbox.env_for(sandbox.CaseDir(_TMP, _TMP / "x")) if k.startswith("ANTHROPIC_")]
+    finally:
+        for k in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK"):
+            os.environ.pop(k)
+    print("✓ case and raw: a session write never goes through a link or a `..`; malformed lines are skipped; only "
+          "outside tools are recorded; no key or gateway variable reaches a run")
+
+
 def check_hook() -> None:
     case, run = _TMP / "hook-case", _TMP / "hook-run"
     run.mkdir(parents=True)
     info = {"orig": "/real/project", "world": str(run / "world"), "cap": 7, "deny_read": [str(_TMP / "secret")]}
-    (run / "run.json").write_text(json.dumps(info))
+    ctl = sandbox.control_dir(run)
+    ctl.mkdir()
+    (ctl / "run.json").write_text(json.dumps(info))
 
     def call(tool, **args):
         return hook.decide({"tool_name": tool, "tool_input": args}, case, run, python="PY")["hookSpecificOutput"]
@@ -287,6 +378,16 @@ def check_hook() -> None:
     assert call("Read", file_path=str(_TMP / "secret" / "later.txt"))["permissionDecision"] == "deny"
     assert call("WebFetch", url="https://example.com")["permissionDecision"] == "deny"
     assert call("Read", file_path="/real/project/b")["permissionDecision"] == "deny", "past the cap of 7"
+
+    # The hook never falls open: a crash prints a refusal and exits 2 (Claude Code runs the tool on any other exit).
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+    for stdin in ("not json", json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})):
+        sys.stdin, out, err = io.StringIO(stdin), io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = hook.main([str(case), str(_TMP / "no-such-run")])
+        assert code == 2 and json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"] == "deny", out.getvalue()
+    sys.stdin = sys.__stdin__
     print("✓ hook: Bash goes through the sandbox, writes stay in the run folder, other tools and later sessions are "
           "refused, the cap ends a loop")
 
@@ -337,7 +438,8 @@ def check_runners(case_root: Path) -> None:
     (pi_case / "input.txt").write_text("hello")
     pi_run = _TMP / "pi-run"
     pi_run.mkdir()
-    (pi_run / "run.json").write_text(json.dumps({"orig": "/real/project", "world": str(pi_run / "w"), "cwd": str(pi_run),
+    sandbox.control_dir(pi_run).mkdir()
+    (sandbox.control_dir(pi_run) / "run.json").write_text(json.dumps({"orig": "/real/project", "world": str(pi_run / "w"), "cwd": str(pi_run),
                                                  "cap": 9, "deny_read": ["/d"]}))
     argv, env = runners.PiRunner().command(pi_case, pi_run, "A", python="PY")
     assert argv[argv.index("--model") + 1] == "deepseek/deepseek-flash" and argv[argv.index("--thinking") + 1] == "high"
@@ -434,6 +536,13 @@ async def check_tools(project: Path, store) -> None:
     assert capped.startswith("error:") and "cap of 10 runs" in capped and len(t.runs) == 10, capped
     assert (await d("build_case", {"turn_id": "0" * 16, "date": DAY, "cohort": "clean"})).startswith("error: no turn")
 
+    # A case needs room for both its arms: with 5 runs left a case's first arm is refused, so no case runs one arm only.
+    t_small = await make_tools(project, 5, _TMP / "scratch-tools-cap", store)
+    await t_small.dispatch("build_case", {"turn_id": turn_id, "date": DAY, "cohort": "targeted"})
+    await t_small.dispatch("lock_behavior_check", {"case_id": "c1", "question": "q?", "pass_answer": "yes"})
+    refused = await t_small.dispatch("run_arm", {"case_id": "c1", "arm": "A"})
+    assert refused.startswith("error:") and "needs 10 more" in refused and not t_small.runs, refused
+
     # Grading: the agent reads the run (the arm is hidden) and records yes, no, or contaminated.
     trace = await d("read_run_trace", {"run_id": ids_a[0]})
     assert "cat app.py" in trace and "I plan to remove every switch." in trace and "arm" not in trace.lower().split("last reply")[0]
@@ -484,14 +593,20 @@ def check_verdict_rule() -> None:
     assert verdict(case("targeted", (1, 5), (3, 3)), case("clean", (5, 5), (3, 3))) == "better"         # rates, not counts: 5 of 5 and 3 of 3 are the same
     # A case with no graded run in an arm does not count.
     ungraded = case("targeted", (0, 0), (5, 5))
-    v, why = report.verdict({"cases": [ungraded], "not_built": [{"cohort": "targeted", "reason": "no model recorded"}]})
-    assert v == "could not test" and "no model recorded" in why
+    v, code, why = report.verdict({"cases": [ungraded],
+                                   "not_built": [{"cohort": "targeted", "reason": "no model recorded"}]})
+    assert (v, code) == ("could not test", "no_targeted_case") and "no model recorded" in why
+    from typing import get_args
+
+    from wisen.packets import CloudReplay
+    assert get_args(get_args(CloudReplay.model_fields["reason"].annotation)[0]) == report.REASONS, \
+        "the packet's reason codes are the report's"
     assert report.verdict({"cases": [], "not_built": []})[0] == "could not test"
     print("✓ verdict: better, worse, no change and could not test follow the skill's rule, on rates of graded runs")
 
 
 def check_card_and_packet() -> None:
-    doc = {"proposal_id": "a" * 32, "verdict": "worse", "reason": None, "harness": "pi", "model": "m",
+    doc = {"proposal_id": "a" * 32, "verdict": "worse", "reason": None, "reason_code": None, "harness": "pi", "model": "m",
            "cases": [{"case_id": "c1", "cohort": "clean", "check": {"question": "SECRET QUESTION", "pass_answer": "yes"},
                       "arm_a": {"runs": 5, "failed": 0, "dropped": 0, "graded": 5, "passes": 5},
                       "arm_b": {"runs": 5, "failed": 0, "dropped": 1, "graded": 4, "passes": 2}}],
@@ -522,7 +637,8 @@ async def check_server_card() -> None:
                                request_id="srv-1", actor="synthesizer")
     await proposals.decide(p.id, "approved", request_id="tap", actor="web:vela")
     at = datetime.now(UTC).isoformat()
-    doc = {"proposal_id": p.id, "verdict": "no change", "reason": None, "harness": "pi", "model": "m", "not_built": [],
+    doc = {"proposal_id": p.id, "verdict": "no change", "reason": None, "reason_code": None, "harness": "pi",
+           "model": "m", "not_built": [],
            "cases": [{"case_id": "c1", "cohort": "targeted", "check": {"question": "q", "pass_answer": "yes"},
                       "arm_a": {"runs": 5, "failed": 0, "dropped": 0, "graded": 5, "passes": 2},
                       "arm_b": {"runs": 5, "failed": 0, "dropped": 1, "graded": 4, "passes": 2}}],
@@ -646,13 +762,15 @@ async def check_flow(project: Path, session_file: Path) -> None:
         os.environ.pop("ANTHROPIC_API_KEY")
     assert (await proposals.get(pid2)).state == "applied" and not called
     doc2 = replay_job.stored_report(store, pid2)
-    assert doc2["verdict"] == "could not test" and "ANTHROPIC_API_KEY" in doc2["reason"], doc2
+    assert doc2["verdict"] == "could not test" and doc2["reason_code"] == "key_set" and "ANTHROPIC_API_KEY" in doc2["reason"]
+    card2 = report.card(doc2)
+    assert card2["reason"] == "key_set" and "ANTHROPIC_API_KEY" not in json.dumps(card2), "the card holds the code, not the text"
 
     # 3. replay off, and an agent that ends without a report, and one that fails: all end in applied.
     os.environ["WISEN_REPLAY"] = "off"
     pid3 = await propose("three")
     await approve(pid3, "tap-3")
-    assert "switched off" in replay_job.stored_report(store, pid3)["reason"] and not called
+    assert replay_job.stored_report(store, pid3)["reason_code"] == "replay_off" and not called
     os.environ["WISEN_REPLAY"] = "true"
 
     async def silent(replay):
@@ -660,12 +778,17 @@ async def check_flow(project: Path, session_file: Path) -> None:
 
     async def broken(replay):
         raise RuntimeError("claude-sdk: not logged in")
-    for tag, agent_run, expected in (("four", silent, "without writing a report"), ("five", broken, "not logged in")):
+    async def odd(replay):
+        raise KeyError("anything at all")   # not a RuntimeError: still a verdict, never a stuck proposal
+    for tag, agent_run, code, expected in (("four", silent, "no_report", "without writing a report"),
+                                           ("five", broken, "agent_failed", "not logged in"),
+                                           ("six", odd, "agent_failed", "KeyError")):
         replay_job.run_agent = agent_run
         pid_n = await propose(tag)
         await approve(pid_n, f"tap-{tag}")
         assert (await proposals.get(pid_n)).state == "applied"
-        assert expected in replay_job.stored_report(store, pid_n)["reason"]
+        stored = replay_job.stored_report(store, pid_n)
+        assert stored["reason_code"] == code and expected in stored["reason"], stored
 
     # 4. nothing touched the owner's repo: not its refs (the proposal branches aside), HEAD, files, status or time.
     assert git(project, "rev-parse", "HEAD") == source_state[1] and git(project, "status", "--porcelain") == ""
@@ -692,6 +815,8 @@ async def main() -> None:
 
     case_root = check_case(project, lines, session_file)
     check_sandbox(case_root)
+    check_seal_layout(case_root)
+    check_safe_overlay_and_parsing(project)
     check_hook()
     check_shims()
     check_runners(case_root)
