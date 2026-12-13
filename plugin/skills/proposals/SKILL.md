@@ -1,11 +1,11 @@
 ---
 name: proposals
-description: Review, approve, or reject wisen's Gardener proposals (one-line changes to CLAUDE.md, AGENTS.md, or skill files mined from your own corrections). Use when the user asks to see wisen proposals, what the Gardener suggested, or to approve or reject one.
+description: Review, approve, or reject wisen's proposals (one-line changes to CLAUDE.md, AGENTS.md, or skill files mined from your own corrections). Use when the user asks to see wisen proposals, what wisen suggested, or to approve or reject one.
 ---
 
 # wisen proposals
 
-The Gardener proposes small changes to the instruction files your agents read,
+wisen proposes small changes to the instruction files your agents read (the Synthesizer, in the daily reflection),
 each backed by corrections mined from your real sessions. This skill is the
 approval inbox, in chat.
 
@@ -34,9 +34,9 @@ If the list is empty, say so in one line and stop.
 Only act on an explicit instruction from the user naming a proposal.
 
 - Approve: `wisen gardener approve <id>`. The branch is created at once; tell the user its name and that merging is theirs to do.
-- Reject: `wisen gardener reject <id> --note "<the user's reason, in their words>"`. The note reaches the Gardener on its next run, so keep it verbatim.
+- Reject: `wisen gardener reject <id> --note "<the user's reason, in their words>"`. The note reaches the Synthesizer in the next night's reflection, so keep it verbatim.
 
-Never approve or reject a proposal the user did not name. Never run `git merge` on a Gardener branch.
+Never approve or reject a proposal the user did not name. Never run `git merge` on a `wisen/gardener/` branch.
 
 ## When wisen is paired with a server
 
