@@ -126,8 +126,10 @@ at the repo root. `claude plugin validate .` checks both.
   stored in SQLite.
 - **Use it.** The chat agent and the dashboard read the reflection; the
   reflection proposes changes for the frictions that recur or hurt.
-- **Measure.** Two weeks after you merge a proposal, the eval loop compares
-  before and after, and proposes a revert if things got worse.
+- **Check.** After you merge a proposal, no model job runs. Code reads what
+  the nightly run writes: whether the friction came back, whether a later
+  proposal sharpened the rule, and how often its situation came up, right and
+  wrong. The card says "not enough data yet" until it came up 5 times.
 
 The full pipeline, with a diagram and a map of the code, is in
 [docs/how-it-works.md](https://github.com/Vela3202019/wisen/blob/main/docs/how-it-works.md).

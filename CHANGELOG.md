@@ -8,6 +8,29 @@ All notable changes to wisen are recorded here. The format follows
 
 ### Added
 
+- After a rule merges, wisen runs no model job. Every friction has an id and a
+  chain: the Synthesizer says which earlier friction it continues and code
+  checks the link. The Observer gets the merged rules to watch, each with the
+  yes or no check that its replay locked (full mode in its prompt, search mode
+  through the new tool `list_merged_rules_to_watch`), and records when the
+  situation came up. Code checks three things for each merged rule (a friction
+  of its chain came back, a later proposal sharpened it, watched situations
+  right and wrong) and writes its card: "came up N times since the merge: right
+  A, wrong B", or "not enough data yet" until 5. `list_past_file_proposals`
+  says when a friction came back after a rule. `wisen gardener list` and the
+  dashboard's change log show the card. A store migration gives every old
+  friction an id and a chain of its own, after a backup of the database. See
+  [After the merge](docs/gardener.md#after-the-merge).
+
+### Removed
+
+- `wisen eval weekly` (the weekly cumulative replay), `wisen eval field`,
+  `wisen eval record-exposure` and the plugin's startup hook line for it, the
+  two-week measure job and its revert proposal, and the two-week field
+  comparison as a verdict. The corrections metric stays only as an alarm line on
+  the card. Old proposals may still hold the states `measuring`, `kept` or
+  `revert_proposed`.
+
 - An approved file proposal is now replayed before you merge it. Approving makes
   the branch as before and moves the proposal to `replaying`; a replay agent (a
   new Claude Agent SDK session on your subscription, with the replay skill) picks
