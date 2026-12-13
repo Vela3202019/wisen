@@ -249,7 +249,7 @@ def test_observer_turns_and_stratified_negatives(tmp_path, monkeypatch):
              Turn(role="assistant", content="Done", timestamp=NOW + timedelta(minutes=1)),
              Turn(role="user", content="No, add an integration test", timestamp=NOW + timedelta(minutes=2))]
     session = NormalizedSession(session_id="fixture", source="claude-code", project_path="/demo", project_name="demo",
-                                date=NOW.date().isoformat(), started_at=NOW, ended_at=turns[-1].timestamp, turns=turns,
+                                started_at=NOW, ended_at=turns[-1].timestamp, turns=turns,
                                 metadata=compute_metadata(turns), raw_source_path="/local")
     key = agent.turn_id(session, 2)
 
@@ -291,7 +291,7 @@ def test_normalized_miner_does_not_count_claude_tool_output_as_user_text():
                {"type": "text", "text": "No, use the integration suite"}], 3),
     ])
     session = NormalizedSession(session_id="tool-test", source="claude-code", project_path="/demo",
-                                project_name="demo", date=NOW.date().isoformat(), started_at=NOW,
+                                project_name="demo", started_at=NOW,
                                 ended_at=turns[-1].timestamp, turns=turns, metadata=compute_metadata(turns),
                                 raw_source_path="/local")
     assert list(miner.normalized_predictions(session)) == [
@@ -309,7 +309,7 @@ def test_normalized_miner_counts_a_marker_only_where_the_event_is_real():
 
     def run(source, turns):
         session = NormalizedSession(session_id="q", source=source, project_path="/demo", project_name="demo",
-                                    date=NOW.date().isoformat(), started_at=NOW, ended_at=turns[-1].timestamp,
+                                    started_at=NOW, ended_at=turns[-1].timestamp,
                                     turns=turns, metadata=compute_metadata(turns), raw_source_path="/local")
         return [p for _, p in miner.normalized_predictions(session)]
 
@@ -344,7 +344,7 @@ def test_normalized_miner_does_not_count_pi_tool_output_as_user_turns():
         turn("user", f"[tool_result] {miner.TOOL_REJECTION_MARKER}. The tool use was rejected.", 30),
     ]
     session = NormalizedSession(session_id="pi-test", source="pi", project_path="/demo", project_name="demo",
-                                date=NOW.date().isoformat(), started_at=NOW, ended_at=turns[-1].timestamp,
+                                started_at=NOW, ended_at=turns[-1].timestamp,
                                 turns=turns, metadata=compute_metadata(turns), raw_source_path="/local")
     assert list(miner.normalized_predictions(session)) == [
         (0, None), (4, "rephrase-storm"), (5, "tool-rejection"),

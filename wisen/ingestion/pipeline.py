@@ -21,7 +21,7 @@ from wisen.connectors import (
     pi,
 )
 from wisen.connectors.agent_configs import AgentConfig
-from wisen.ingestion.normalizer import NormalizedSession
+from wisen.ingestion.normalizer import NormalizedSession, sessions_on_day
 
 
 @dataclass
@@ -29,6 +29,14 @@ class IngestResult:
     sessions: list[NormalizedSession] = field(default_factory=list)
     configs: list[AgentConfig] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+
+    def day_sessions(self, date: str) -> list[NormalizedSession]:
+        """The agent sessions with turns on `date` (local time), each cut to that day's turns. Git commits are not sessions."""
+        return [s for s in sessions_on_day(self.sessions, date) if s.source != "git"]
+
+    def day_commits(self, date: str) -> list[NormalizedSession]:
+        """The git commit sessions on `date` (local time)."""
+        return [s for s in sessions_on_day(self.sessions, date) if s.source == "git"]
 
     def summary(self) -> dict:
         by_source: dict[str, int] = {}
@@ -73,15 +81,16 @@ async def ingest_sessions(date: str) -> IngestResult:
 
 async def session_days() -> tuple[dict[str, dict[str, int]], list[str]]:
     """Every day with agent sessions in local history, as date -> source ->
-    session count, plus connector errors. Sessions are counted and dropped as
+    session count (a session counts on each day it has turns), plus connector errors. Sessions are counted and dropped as
     they are read, so a long history is not held in memory."""
     days: dict[str, dict[str, int]] = {}
     errors: list[str] = []
     for source_name, gen in _local_connectors(None):
         try:
             async for session in gen:
-                by_source = days.setdefault(session.date, {})
-                by_source[session.source] = by_source.get(session.source, 0) + 1
+                for day in session.days():
+                    by_source = days.setdefault(day, {})
+                    by_source[session.source] = by_source.get(session.source, 0) + 1
         except (OSError, ValueError) as e:
             errors.append(f"{source_name}: {e}")
     return days, errors

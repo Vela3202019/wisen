@@ -180,14 +180,12 @@ def _parse_session_file(path: Path) -> list[NormalizedSession]:
     turns = fold_tool_calls(turns)
     if not turns:
         return []
-    date = turns[0].timestamp.date().isoformat()
 
     return [NormalizedSession(
         session_id=f"codex:{cwd}:{session_id}",
         source="codex",
         project_path=cwd,
         project_name=project_name,
-        date=date,
         started_at=turns[0].timestamp,
         ended_at=turns[-1].timestamp,
         turns=turns,
@@ -206,6 +204,6 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
             continue
         for jsonl_file in subdir.rglob("*.jsonl"):
             for session in _parse_session_file(jsonl_file):
-                if date and session.date != date:
+                if date and date not in session.days():
                     continue
                 yield session

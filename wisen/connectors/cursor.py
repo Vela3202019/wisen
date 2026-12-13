@@ -181,7 +181,6 @@ def _make_session(turns: list[Turn], title: str, db_path: Path) -> NormalizedSes
         source="cursor",
         project_path="",
         project_name=title,
-        date=turns[0].timestamp.date().isoformat(),
         started_at=turns[0].timestamp,
         ended_at=turns[-1].timestamp,
         turns=turns,
@@ -202,6 +201,6 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
         blobs = _extract_chats_from_db(db_path)
         for blob in blobs:
             for session in _parse_chat_blob(blob, db_path):
-                if date and session.date != date:
+                if date and date not in session.days():
                     continue
                 yield session

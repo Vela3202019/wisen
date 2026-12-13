@@ -33,7 +33,7 @@ def _session(sid, hour, n_exchanges=2, size=100):
     at = T0.replace(hour=hour)
     turns = _turns(n_exchanges, size, at)
     return NormalizedSession(
-        session_id=sid, source="claude-code", project_path="/p", project_name="p", date=DATE,
+        session_id=sid, source="claude-code", project_path="/p", project_name="p",
         started_at=at, ended_at=turns[-1].timestamp, turns=turns, metadata=compute_metadata(turns),
         raw_source_path="x",
     )
@@ -135,7 +135,7 @@ def test_no_cut_point_runs_over_instead_of_splitting_an_exchange():
     turns = [Turn(role="user", content="go", timestamp=T0, user_text="go")]
     turns += [Turn(role="assistant", content="x" * 900, timestamp=T0 + timedelta(minutes=i)) for i in range(1, 30)]
     turns += [Turn(role="user", content="next", timestamp=T0 + timedelta(hours=1), user_text="next")]
-    s = NormalizedSession(session_id="s", source="claude-code", project_path="/p", project_name="p", date=DATE,
+    s = NormalizedSession(session_id="s", source="claude-code", project_path="/p", project_name="p",
                           started_at=T0, ended_at=T0, turns=turns, metadata=compute_metadata(turns), raw_source_path="x")
     units = agent._split_session(s, 5000)
     assert len(units) == 2 and "You: go" in units[0].text and "Agent" in units[0].text

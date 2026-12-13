@@ -56,13 +56,11 @@ def _parse_json_export(path: Path) -> NormalizedSession | None:
         return None
 
     turns.sort(key=lambda t: t.timestamp)
-    date = turns[0].timestamp.date().isoformat()
     return NormalizedSession(
         session_id=f"export:{path.stem}",
         source="export",
         project_path="",
         project_name=source_label,
-        date=date,
         started_at=turns[0].timestamp,
         ended_at=turns[-1].timestamp,
         turns=turns,
@@ -82,7 +80,6 @@ def _parse_text_export(path: Path) -> NormalizedSession | None:
         source="export",
         project_path="",
         project_name=path.stem,
-        date=mtime.date().isoformat(),
         started_at=mtime,
         ended_at=mtime,
         turns=turns,
@@ -111,6 +108,6 @@ async def ingest(
 
         if session is None:
             continue
-        if date and session.date != date:
+        if date and date not in session.days():
             continue
         yield session

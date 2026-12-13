@@ -114,14 +114,12 @@ def _parse_checkpoint(path: Path) -> NormalizedSession | None:
         return None
 
     turns.sort(key=lambda t: t.timestamp)
-    date = turns[0].timestamp.date().isoformat()
 
     return NormalizedSession(
         session_id=f"gemini-cli:{session_id}",
         source="gemini-cli",
         project_path="",
         project_name=data.get("title", "Gemini CLI session"),
-        date=date,
         started_at=turns[0].timestamp,
         ended_at=turns[-1].timestamp,
         turns=turns,
@@ -152,7 +150,7 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
             session = _parse_checkpoint(f)
             if session is None:
                 continue
-            if date and session.date != date:
+            if date and date not in session.days():
                 continue
             yield session
 

@@ -41,7 +41,7 @@ def _agent(text, minute=0, tools=()):
 
 def _session(sid, turns, source="claude-code", project="wisen"):
     return NormalizedSession(
-        session_id=sid, source=source, project_path=f"/p/{project}", project_name=project, date=DATE,
+        session_id=sid, source=source, project_path=f"/p/{project}", project_name=project,
         started_at=turns[0].timestamp, ended_at=turns[-1].timestamp, turns=turns,
         metadata=compute_metadata(turns), raw_source_path="x")
 

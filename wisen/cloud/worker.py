@@ -360,7 +360,7 @@ async def observe_day(client: CloudClient, store: SqliteStore, day: str, force: 
     from wisen.llm import get_model
     from wisen.synthesis import agent
 
-    sessions = [s for s in (await ingest_sessions(day)).sessions if s.date == day]
+    sessions = (await ingest_sessions(day)).day_sessions(day)
     if not sessions:
         return "no new sessions"
     newest = max(s.ended_at.astimezone(UTC) for s in sessions)
