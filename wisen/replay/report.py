@@ -45,9 +45,9 @@ def verdict(summary: dict) -> tuple[str, str | None, str | None]:
     if not targeted:
         why = "; ".join(f"{n['cohort']}: {n['reason']}" for n in summary["not_built"]) or "no case was graded"
         return "could not test", "no_targeted_case", f"no targeted case was built and graded ({why})"
-    if any(_rate(c["arm_b"]) < _rate(c["arm_a"]) for c in clean):
-        return "worse", None, None
     gain = sum(_rate(c["arm_b"]) - _rate(c["arm_a"]) for c in targeted)
+    if gain < 0 or any(_rate(c["arm_b"]) < _rate(c["arm_a"]) for c in clean):
+        return "worse", None, None
     return ("better" if gain > 0 else "no change"), None, None
 
 

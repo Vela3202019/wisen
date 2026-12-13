@@ -9,7 +9,7 @@ pip install -e ".[server,dev]"                   # editable install; `wisen` CLI
 wisen serve --reload                             # API on :8000 (or: uvicorn wisen.main:app --reload)
 ```
 
-Tests live in `tests/` and run as scripts from the repo root: `python3 -m tests.test_search` (also `test_ingest`, `test_sources`, `test_synthesis`, `test_evals`, `test_harness_proposals`). The egress canary belongs in that default set: if it is missing, adding it is part of the privacy change, and a change may only claim the privacy guarantee still holds once the canary has actually been run — a green unit test for the code you touched is not enough.
+Tests live in `tests/` and run as scripts from the repo root: `python3 -m tests.test_search` (also `test_ingest`, `test_sources`, `test_synthesis`, `test_evals`, `test_harness_proposals`, `test_replay`). The egress canary belongs in that default set: if it is missing, adding it is part of the privacy change, and a change may only claim the privacy guarantee still holds once the canary has actually been run — a green unit test for the code you touched is not enough.
 
 ## Model config
 
@@ -25,11 +25,13 @@ All package code lives under `wisen/`:
 - `wisen/connectors/` — per-agent parsers + `agent_configs.py` (harness/config file enumeration)
 - `wisen/synthesis/` — daily reflection synthesis agent
 - `wisen/chat/` — chat agent (`agent.py`) + history/config search tools (`search.py`)
+- `wisen/replay/` — replay of an approved proposal: the replay skill (SKILL.md), its tools, the sealed runs of Claude Code and Pi
 - `wisen/voice/` — LiveKit token endpoint (`[voice]` extra; lazily imported)
 - `wisen/dashboard/` — the server's installable web app (reflections, approval inbox, Web Push service worker), served by `wisen cloud serve` (`wisen/cloud/`) from packets the laptop's `wisen worker` uploads
 - `scripts/` — thin wrappers for launchd jobs; must stay runnable by system python (they bootstrap `sys.path` themselves)
 
 ## Conventions
 
+- An approved proposal moves approved -> replaying -> applied; the replay never writes outside its scratch folder and never runs on an API key.
 - Search tools are grep-first (find candidate files with `grep -ril`, then parse) — keep new sources on that pattern for speed.
 - Session sources live under the user's home dir (`~/.claude/projects`, `~/.codex/sessions`, etc.); connectors must tolerate missing dirs and malformed lines silently.

@@ -668,6 +668,7 @@ def check_verdict_rule() -> None:
     assert verdict(case("targeted", (1, 5), (4, 5)), case("clean", (5, 5), (5, 5))) == "better"
     assert verdict(case("targeted", (1, 5), (4, 5)), case("clean", (5, 5), (4, 5))) == "worse"
     assert verdict(case("targeted", (2, 5), (2, 5)), case("clean", (5, 5), (5, 5))) == "no change"
+    assert verdict(case("targeted", (4, 5), (1, 5)), case("clean", (5, 5), (5, 5))) == "worse", "targeted cases in total pass less"
     assert verdict(case("targeted", (1, 5), (4, 5))) == "better", "no clean case: nothing to compare, the counts show it"
     assert verdict(case("targeted", (1, 5), (2, 4)), case("targeted", (3, 5), (2, 5))) == "better"   # rates: +.3, -.2
     assert verdict(case("targeted", (1, 5), (3, 3)), case("clean", (5, 5), (3, 3))) == "better"         # rates, not counts: 5 of 5 and 3 of 3 are the same
