@@ -137,12 +137,18 @@ was invented for them.
 On a paired laptop in stage B the Observer runs on the laptop, so the laptop
 builds the watch list from its own store (it applied, replayed and merged the
 rule, so it holds the locked checks) and keeps the watched situations and the
-pass answers at home. It counts them into the card and sends only the card text
-(an `after_merge` packet); the observation packet has no field for a watched
-situation. Check 1 (a friction of the chain came back) is weaker there: the
-server writes the reflections, and the laptop receives one only as the baseline
-that comes with an observe job (the latest before that day), so a friction on a
-day whose reflection never reached it is not seen.
+pass answers at home. Checks 1 and 2 need every Reflection and every proposal,
+and the server holds them (the laptop receives only some), so for a rule the
+server drafted the server runs them, with the same code as a single laptop
+(`after_merge.chain_checks`). The laptop sends check 3 as counts (right, wrong,
+whether the rule is watched), the day of the merge and the alarm line, in an
+`after_merge` packet; no text of a session, and the observation packet still has
+no field for a watched situation. The server writes the card when the dashboard
+reads it, so a Reflection that arrives later shows without a new packet. The
+card says where each check ran: "ran on the server, on every day it holds; check
+3 ran on the laptop" or, on a single laptop, "ran on this machine, on the days it
+holds". If the server lacks a piece of data (no merge time, or the proposal
+itself), checks 1 and 2 say "incomplete", never "no friction".
 
 ## The replay
 

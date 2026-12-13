@@ -31,6 +31,7 @@ import textwrap
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import Literal
 
 from wisen.gardener.drafts import change_lines
 from wisen.store import SqliteStore
@@ -127,11 +128,15 @@ class Status:
     merged_on: str
     chain_id: str | None            # None: the proposal was made before chains existed, or named no friction
     watched: bool                   # the replay locked at least one targeted check
-    chain_days: list[str]           # check 1: days after the merge with a friction of the chain
-    later_proposals: list[str]      # check 2: proposals made after the merge for the same chain
+    chain_days: list[str] | None    # check 1: days after the merge with a friction of the chain; None: not run here
+    later_proposals: list[str] | None   # check 2: proposals made after the merge for the same chain; None: not run here
     right: int                      # check 3
     wrong: int
     alarm: str | None               # corrections clearly up since the merge, or None
+    # Where checks 1 and 2 ran: "laptop" is this machine's days; "server" is every day the server holds (stage B,
+    # where the server writes the reflections); a laptop that left them to the server has them None.
+    chain_checks_on: Literal["laptop", "server"] = "laptop"
+    incomplete: str | None = None   # the server lacked a piece of data for checks 1 and 2: the card says so, never "no"
 
 
 def checks_of(report: dict | None) -> dict[str, dict]:
@@ -154,6 +159,23 @@ def chain_days(store: SqliteStore) -> dict[str, list[str]]:
 def came_back(days: dict[str, list[str]], chain_id: str | None, merged_on: str) -> list[str]:
     """The days after the merge on which a friction of the chain showed up."""
     return sorted({d for d in days.get(chain_id, []) if d > merged_on}) if chain_id else []
+
+
+def chain_checks(days: dict[str, list[str]], proposals: list[tuple[str, str | None, str]], proposal_id: str,
+                 chain_id: str | None, merged_on: str, merged_at: str) -> tuple[list[str], list[str]]:
+    """Checks 1 and 2 for one merged rule, from data the caller holds in full: `days` is `chain_days` and
+    `proposals` is (id, chain id, created_at) of every proposal. One implementation: the laptop of a single setup
+    and the server in stage B both call it, each with the data it has."""
+    merged = datetime.fromisoformat(merged_at)
+    later = [pid for pid, chain, created in proposals
+             if chain_id and pid != proposal_id and chain == chain_id and datetime.fromisoformat(created) > merged]
+    return came_back(days, chain_id, merged_on), later
+
+
+def chain_proposals(store: SqliteStore) -> list[tuple[str, str | None, str]]:
+    """(id, chain id, created_at) of every proposal the store holds."""
+    return [(r["id"], json.loads(r["payload"]).get("chain_id"), r["created_at"])
+            for r in _rows(store, "SELECT id, payload, created_at FROM proposals WHERE user_id = ?")]
 
 
 def _alarm(store: SqliteStore, merged_on: str) -> str | None:
@@ -189,10 +211,12 @@ def merged_proposals(store: SqliteStore) -> list:
         ORDER BY g.merged_at""", *MERGED_STATES)
 
 
-def status(store: SqliteStore, row, days: dict[str, list[str]] | None = None) -> Status:
-    """The three checks for one row of `merged_proposals`. `days` is `chain_days(store)`, read once for many rows."""
+def status(store: SqliteStore, row, days: dict[str, list[str]] | None = None, *, server_checks: bool = False) -> Status:
+    """The three checks for one row of `merged_proposals`. `days` is `chain_days(store)`, read once for many rows.
+    With `server_checks`, a rule that the server drafted gets only check 3 here: the server runs checks 1 and 2."""
     pid, merged_on = row["id"], merge_day(row["merged_at"])
-    chain_id = json.loads(row["payload"]).get("chain_id")
+    payload = json.loads(row["payload"])
+    chain_id = payload.get("chain_id")
     checks = checks_of(json.loads(row["report"]) if row["report"] else None)
     right = wrong = 0
     for obs in _rows(store, "SELECT observation FROM observations WHERE user_id = ? AND date > ?", merged_on):
@@ -203,16 +227,16 @@ def status(store: SqliteStore, row, days: dict[str, list[str]] | None = None) ->
                     right += 1
                 else:
                     wrong += 1
-    later = [r["id"] for r in _rows(
-        store, "SELECT id, payload FROM proposals WHERE user_id = ? AND created_at > ? AND id != ?",
-        row["merged_at"], pid) if chain_id and json.loads(r["payload"]).get("chain_id") == chain_id]
-    return Status(pid, merged_on, chain_id, bool(checks),
-                  came_back(chain_days(store) if days is None else days, chain_id, merged_on),
-                  later, right, wrong, _alarm(store, merged_on))
+    if server_checks and payload.get("origin") == "server":
+        return Status(pid, merged_on, chain_id, bool(checks), None, None, right, wrong, _alarm(store, merged_on), "server")
+    chain, later = chain_checks(chain_days(store) if days is None else days, chain_proposals(store), pid, chain_id,
+                                merged_on, row["merged_at"])
+    return Status(pid, merged_on, chain_id, bool(checks), chain, later, right, wrong, _alarm(store, merged_on))
 
 
 def card(st: Status) -> str:
-    """The text of the card for a merged rule."""
+    """The text of the card for a merged rule. It says where each check ran: "checked on all days" and "checked
+    on the days this machine had" are not the same, and a check that lacked data says "incomplete", never "no"."""
     came_up = st.right + st.wrong
     if not st.watched:
         lines = ["Not watched: its replay locked no behavior check, so wisen cannot count when the situation comes up."]
@@ -220,22 +244,35 @@ def card(st: Status) -> str:
         lines = [f"Came up {came_up} times since the merge: right {st.right}, wrong {st.wrong}."]
     else:
         lines = [f"Not enough data yet: the situation came up {came_up} of {ENOUGH} times since the merge."]
-    if st.chain_id is None:
-        lines.append("No friction chain was recorded for this rule.")
-    elif st.chain_days:
-        lines.append(f"A friction of its chain came back on {len(st.chain_days)} day(s) after the merge, "
-                     f"the last on {st.chain_days[-1]}. The rule failed at least once.")
+    if st.incomplete:
+        lines.append(f"Checks 1 and 2 are incomplete: {st.incomplete}.")
+    elif st.chain_days is None or st.later_proposals is None:
+        lines.append("Checks 1 and 2 (the friction chain, later proposals) run on the server, which holds every day.")
     else:
-        lines.append("No friction of its chain has come back since the merge."
-                     + ("" if st.watched and came_up >= ENOUGH else " That does not show that the rule works: not enough data."))
-    if st.later_proposals:
-        lines.append(f"{len(st.later_proposals)} later proposal(s) were made for the same friction chain.")
+        if st.chain_id is None:
+            lines.append("No friction chain was recorded for this rule.")
+        elif st.chain_days:
+            lines.append(f"A friction of its chain came back on {len(st.chain_days)} day(s) after the merge, "
+                         f"the last on {st.chain_days[-1]}. The rule failed at least once.")
+        else:
+            lines.append("No friction of its chain has come back since the merge."
+                         + ("" if st.watched and came_up >= ENOUGH else " That does not show that the rule works: not enough data."))
+        if st.later_proposals:
+            lines.append(f"{len(st.later_proposals)} later proposal(s) were made for the same friction chain.")
+        lines.append("Checks 1 and 2 ran on the server, on every day it holds; check 3 ran on the laptop."
+                     if st.chain_checks_on == "server" else
+                     "Checks 1 and 2 ran on this machine, on the days it holds.")
     if st.alarm:
         lines.append(st.alarm)
     return " ".join(lines)
 
 
-def cards(store: SqliteStore) -> dict[str, str]:
-    """The card text of every merged rule, by proposal id."""
+def statuses(store: SqliteStore, *, server_checks: bool = False) -> dict[str, Status]:
+    """The status of every merged rule, by proposal id."""
     days = chain_days(store)
-    return {r["id"]: card(status(store, r, days)) for r in merged_proposals(store)}
+    return {r["id"]: status(store, r, days, server_checks=server_checks) for r in merged_proposals(store)}
+
+
+def cards(store: SqliteStore, *, server_checks: bool = False) -> dict[str, str]:
+    """The card text of every merged rule, by proposal id."""
+    return {pid: card(st) for pid, st in statuses(store, server_checks=server_checks).items()}
