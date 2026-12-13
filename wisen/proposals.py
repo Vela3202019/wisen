@@ -11,8 +11,10 @@ transitions.
     replaying --> applied               the replay agent finished; its report is on the card
                                         (any verdict, "could not test" too: it never strands a branch)
     applied   --> merged | abandoned    the branch reached the default branch, or was deleted
-    merged    --> measuring             N weeks after merge
-    measuring --> kept | revert_proposed
+    merged                              final. No job follows a merge: the checks of a merged rule read the
+                                        nightly run's data (wisen/gardener/after_merge.py). `measuring`, `kept` and
+                                        `revert_proposed` belong to the removed two-week field check; an old row
+                                        may hold one, and no new move reaches them.
     failed    --> proposed              only through reset(): an audited, human-requested retry
 
 Every move is a compare-and-set on the current state plus an audit row in
@@ -45,8 +47,6 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     "approved": frozenset({"replaying", "failed"}),
     "replaying": frozenset({"applied"}),
     "applied": frozenset({"merged", "abandoned"}),
-    "merged": frozenset({"measuring"}),
-    "measuring": frozenset({"kept", "revert_proposed"}),
 }
 DECISIONS = frozenset({"approved", "rejected"})
 # The states the human's side decides (the server, once paired); the laptop

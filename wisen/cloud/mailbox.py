@@ -46,7 +46,6 @@ from pydantic import BaseModel
 from wisen.cloud import auth
 from wisen.cloud.push import Gone, PushSender
 from wisen.cloud.telegram import QUESTION_FAILED, TelegramApi, proposal_message
-from wisen.gardener.applier import MEASURE_AFTER
 from wisen.gardener.targets import HOME, SnapshotFiles
 from wisen.jobs import Job, JobContext, JobEngine, insert_job, ts
 from wisen.packets import ResultPacket, content_id, result_packet
@@ -70,7 +69,7 @@ POLL_RECHECK = 2.0  # seconds; a long poll rechecks at least this often (timers 
 ACCEPTED = ("result", "usage", "proposal", "proposal_update", "metrics", "answer")
 STAGE_B = ("observation", "config_snapshot")
 # ask and search answer a question asked in Telegram (wisen/cloud/telegram.py).
-DEVICE_KINDS = ("synthesize", "measure", "publish", "observe", "ask", "search")
+DEVICE_KINDS = ("synthesize", "publish", "observe", "ask", "search")
 STAGES = ("a", "b")
 # Stage B: how long the day's synthesis waits for a laptop to send fresh
 # notes before it runs on what is already uploaded (a sleeping laptop never
@@ -579,8 +578,8 @@ class Mailbox:
 
     def _record_update(self, conn: sqlite3.Connection, user_id: str, device_id: str, packet: BaseModel,
                        now: datetime) -> None:
-        """A git state the laptop decided. A merge sets the measure timer: a
-        device job, due 2 weeks after the merge."""
+        """A git state the laptop decided. A merge sets no timer: the checks of a merged rule run on the laptop
+        from the nightly data."""
         try:
             self.proposals(user_id).transition_in(conn, packet.proposal_id, packet.from_state, packet.to_state,
                                                   packet.request_id, _owner(device_id), packet.note)
@@ -593,12 +592,7 @@ class Mailbox:
                 "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (proposal_id) DO NOTHING",
                 (packet.proposal_id, user_id, packet.measure.verdict, packet.note or "",
                  packet.measure.model_dump_json(), packet.at))
-        if packet.to_state == "merged":
-            at = datetime.fromisoformat(packet.at)
-            insert_job(conn, user_id, "measure", {"proposal_id": packet.proposal_id},
-                       request_id=f"measure:{packet.proposal_id}", run_after=at + MEASURE_AFTER, max_attempts=3,
-                       now=now, runner="device")
-        elif packet.to_state in ("failed", "kept", "revert_proposed"):
+        if packet.to_state in ("failed", "kept", "revert_proposed"):
             title = {"failed": "Proposal not applied", "kept": "Change kept",
                      "revert_proposed": "Change made things worse"}[packet.to_state]
             self._queue_push(conn, user_id, f"update:{packet.request_id}", now, title=title,

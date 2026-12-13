@@ -25,7 +25,8 @@ exactly, and no placeholder replaces a real value.
 
 Merge detection (`detect_merges`) watches applied branches: in the default
 branch (merged, also by squash: the file there matches the branch), or
-deleted unmerged (abandoned). A merge starts the 2-week measure timer. A
+deleted unmerged (abandoned). A merge starts no timer and no job: the checks of a merged rule read the nightly
+run's data (wisen/gardener/after_merge.py). A
 published proposal's fate is its pull request's on GitHub, whatever branch it
 was based on, so gh is asked instead and the local branch is ignored: merged,
 closed unmerged (abandoned), or still open; if gh cannot answer, the pass
@@ -36,18 +37,17 @@ import json
 import re
 import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 from wisen.gardener import publisher
 from wisen.gardener.git import GitError, Repo, diff_paths
 from wisen.gardener.targets import Refused, Target, resolve
-from wisen.jobs import insert_job, ts
+from wisen.jobs import ts
 from wisen.proposals import Proposals
 from wisen.redact import redact
 from wisen.store import SqliteStore
 
-MEASURE_AFTER = timedelta(days=14)
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
 
 
@@ -249,8 +249,7 @@ def _merged(repo: Repo, row: sqlite3.Row, pr_url: str | None) -> tuple[bool | No
 def detect_merges(store: SqliteStore, proposals: Proposals) -> list[tuple[str, str]]:
     """Move applied proposals whose branch merged (or was deleted unmerged,
     or whose pull request was closed unmerged).
-    A merge sets the measure timer in the same transaction. Safe to call
-    any time: each move has a fixed request id."""
+    Safe to call any time: each move has a fixed request id."""
     moved = []
     with closing(store._connect()) as conn:
         applied = conn.execute(
@@ -277,9 +276,6 @@ def detect_merges(store: SqliteStore, proposals: Proposals) -> list[tuple[str, s
                 anchor = merge_time or now
                 conn.execute("UPDATE proposal_git SET merged_at = COALESCE(merged_at, ?), merge_time_source = ? "
                              "WHERE proposal_id = ?", (ts(anchor), time_source, proposal_id))
-                insert_job(conn, store.user_id, "measure-proposal", {"proposal_id": proposal_id},
-                           request_id=f"measure:{proposal_id}", run_after=anchor + MEASURE_AFTER, max_attempts=3,
-                           now=now)
             else:
                 proposals.transition_in(conn, proposal_id, "applied", "abandoned", f"abandoned:{proposal_id}",
                                         "applier", f"pull request {pr_url} was closed unmerged" if pr_url

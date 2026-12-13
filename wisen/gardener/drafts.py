@@ -57,8 +57,6 @@ def describe(p: dict) -> str:
         what += f"; the owner's note: {p['note'] or '(none)'}"
     if p["merged_at"]:
         what += f"; merged {p['merged_at'][:10]}"
-    if p["verdict"]:
-        what += f"; measured {p['verdict']}: {p['reason']}"
     lines = [f"- {p['target']} ({p['created_at'][:10]}): {what}",
              f"  rationale: {p['payload'].get('rationale', '')}"]
     lines += [f"  {line}" for line in change_lines(p["payload"].get("diff", "")).splitlines()]

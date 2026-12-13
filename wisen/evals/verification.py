@@ -8,9 +8,9 @@ and reflections only, no model.
                   problems solved, tokens / turns / $ per problem solved,
                   human-in-the-loop turns per PR, and the quality guard
                   (solved problems later reverted or re-fixed)
-  field check     two weeks after a Gardener change merged: 7-day rolling
-                  medians before vs after, and a verdict (helped / no change /
-                  worse) with its reason
+
+The 7-day medians of these numbers feed one alarm on a merged rule's card
+(wisen/gardener/after_merge.py): corrections per 100 turns rose clearly. There is no verdict.
 
 "Problems solved" is the owner's confirmed definition; it lives in
 `problems_solved` alone, so changing it changes nothing else.
@@ -24,14 +24,10 @@ from pathlib import Path
 
 from wisen import config
 from wisen.connectors.project import repo_root
-from wisen.evals.metrics import friction_half_life
 from wisen.evals.miner import SessionScan, scan_all
 from wisen.gardener.git import GitError, Repo
 
 ROLLING_DAYS = 7          # the rolling-median window
-FIELD_DAYS = 14           # measure this long after merge
-FLAT = 0.05               # a change within ±5% is flat
-TOKENS_WORSE = 0.10       # tokens per problem solved up by more than this is worse
 LAND_GRACE = timedelta(hours=1)   # a commit this soon after a session ends still counts for it
 REFIX_DAYS = 7
 SESSION_LOOKBACK = timedelta(days=30)  # how far back sessions of a branch are looked for
@@ -277,65 +273,3 @@ def _median(days: dict[str, dict], key: str, first: date, last: date) -> float |
     values = [d[key] for day, d in days.items()
               if first.isoformat() <= day <= last.isoformat() and d.get(key) is not None]
     return round(statistics.median(values), 2) if values else None
-
-
-def window(days: dict[str, dict], reflections: list[dict], first: date, last: date) -> dict:
-    """Rolling-median summary of the days from `first` to `last`."""
-    inside = [d for day, d in days.items() if first.isoformat() <= day <= last.isoformat()]
-    logs = {r["date"]: r for r in reflections if first.isoformat() <= r.get("date", "") <= last.isoformat()}
-    return {
-        "first": first.isoformat(), "last": last.isoformat(),
-        "user_turns": sum(d["user_turns"] for d in inside),
-        "problems_solved": sum(d["problems_solved"] for d in inside),
-        "corrections_per_100_turns": _median(days, "corrections_per_100_turns", first, last),
-        "tokens_per_problem": _median(days, "tokens_per_problem", first, last),
-        "hitl_turns_per_pr": _median(days, "hitl_turns_per_pr", first, last),
-        "friction_half_life_days": friction_half_life(logs),
-    }
-
-
-def _change(before: float | None, after: float | None) -> float | None:
-    if before is None or after is None:
-        return None
-    if before == 0:
-        return 0.0 if after == 0 else float("inf")
-    return (after - before) / before
-
-
-def _describe(name: str, before, after, unit: str = "") -> str:
-    change = _change(before, after)
-    pct = "" if change is None or change == float("inf") else f" ({change:+.0%})"
-    return f"{name} {before if before is not None else 'n/a'} → {after if after is not None else 'n/a'}{unit}{pct}"
-
-
-def verdict(before: dict, after: dict) -> tuple[str, str]:
-    """helped / no_change / worse, and why (the accept rule's field half)."""
-    corr = _change(before["corrections_per_100_turns"], after["corrections_per_100_turns"])
-    tokens = _change(before["tokens_per_problem"], after["tokens_per_problem"])
-    b_half, a_half = before["friction_half_life_days"], after["friction_half_life_days"]
-    reason = "; ".join([
-        _describe("corrections per 100 user turns", before["corrections_per_100_turns"],
-                  after["corrections_per_100_turns"]),
-        _describe("tokens per problem solved", before["tokens_per_problem"], after["tokens_per_problem"]),
-        _describe("human-in-the-loop turns per PR", before["hitl_turns_per_pr"], after["hitl_turns_per_pr"]),
-        _describe("friction half-life", b_half, a_half, " days"),
-    ])
-    if corr is None:
-        return "no_change", f"too little data (no user turns in a window): {reason}"
-    if corr > FLAT or (tokens is not None and tokens > TOKENS_WORSE):
-        return "worse", reason
-    half_down = b_half is None or a_half is None or a_half < b_half
-    if corr < -FLAT and half_down and (tokens is None or tokens <= FLAT):
-        return "helped", reason
-    return "no_change", reason
-
-
-def field_check(claude_dir: Path, reflections: list[dict], merged_at: datetime) -> dict:
-    """The 7 days before the merge against the last 7 of the 14 days after it."""
-    merged = merged_at.astimezone(UTC).date()
-    end = merged + timedelta(days=FIELD_DAYS)
-    days = daily_metrics(claude_dir, merged - timedelta(days=ROLLING_DAYS), end - timedelta(days=1))
-    before = window(days, reflections, merged - timedelta(days=ROLLING_DAYS), merged - timedelta(days=1))
-    after = window(days, reflections, end - timedelta(days=ROLLING_DAYS), end - timedelta(days=1))
-    result, reason = verdict(before, after)
-    return {"verdict": result, "reason": reason, "before": before, "after": after}

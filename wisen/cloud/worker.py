@@ -475,19 +475,6 @@ async def _synthesize(client: CloudClient, store: SqliteStore, args: dict) -> di
     return None
 
 
-async def _measure(client: CloudClient, store: SqliteStore, args: dict) -> None:
-    """The server's timer for a merged proposal. The laptop set the same
-    timer when it saw the merge (request id measure:<id>), so this runs that
-    one job, or finds it done."""
-    engine = get_engine()
-    pid = args["proposal_id"]
-    job = await engine.enqueue("measure-proposal", {"proposal_id": pid}, request_id=f"measure:{pid}")
-    job = await engine.run_until_done(job.id)
-    if job.state != "succeeded":
-        raise MeasureFailed(job.error)
-    await sync_up(client, store)
-
-
 async def _publish(client: CloudClient, store: SqliteStore, args: dict) -> dict:
     """The owner's "Push & create PR": push the applied branch and open its
     pull request here, where the repo and the gh login are. The link goes
@@ -523,7 +510,7 @@ async def _answer(client: CloudClient, store: SqliteStore, args: dict) -> None:
                                            device_id=client.creds.device_id))
 
 
-HANDLERS = {"synthesize": _synthesize, "measure": _measure, "publish": _publish, "observe": _observe,
+HANDLERS = {"synthesize": _synthesize, "publish": _publish, "observe": _observe,
             "ask": _answer, "search": _answer}
 
 
