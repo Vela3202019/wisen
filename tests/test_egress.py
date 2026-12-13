@@ -414,4 +414,3 @@ if __name__ == "__main__":
     test_rejected_doc_is_skipped_without_its_text()
     test_log_records_sends_without_content()
     print("\nall egress tests passed")
-
