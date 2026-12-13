@@ -26,8 +26,9 @@ What each tool returns, and where each part comes from:
 
   list_past_file_proposals(limit)
       The file changes that code turned into proposals before, newest first: file, date, state, the
-      owner's decision and note, the merge date, the measured verdict, the rationale and the lines
-      added and removed. Source: the proposal tables of the store (written by wisen/gardener/loop.py
+      owner's decision and note, the merge date, the days on which a friction of the chain that the
+      rule was made for came back after the merge (code: wisen/gardener/after_merge.py), the
+      rationale and the lines added and removed. Source: the proposal tables of the store (written by wisen/gardener/loop.py
       and the approval, merge and measure steps). It holds no owner or model changes: those are items
       of `harness_proposals`, and `read_past_reflection` reads them.
 """
@@ -149,11 +150,15 @@ class HarnessTools:
     # ── list_past_file_proposals ──
 
     async def list_past_file_proposals(self, limit: int) -> str:
-        from wisen.gardener import loop
+        from wisen.gardener import after_merge, loop
 
         if not isinstance(limit, int) or not 1 <= limit <= PAST_CAP:
             raise ToolError(f"limit must be a whole number from 1 to {PAST_CAP}")
         past = await asyncio.to_thread(loop.past_outcomes, self.store, limit)
+        days = await asyncio.to_thread(after_merge.chain_days, self.store)
+        for p in past:   # code only: the days after the merge with a friction of the chain that the rule was made for
+            p["came_back"] = (after_merge.came_back(days, p["payload"].get("chain_id"), after_merge.merge_day(p["merged_at"]))
+                              if p["merged_at"] else [])
         return "\n".join(describe(p) for p in past) or "No past file proposals."
 
     # ── dispatch ──
@@ -185,7 +190,8 @@ def tool_specs() -> dict:
         "list_past_file_proposals": (
             (f"The past proposals to change an instruction file, newest first, up to {PAST_CAP}. "
              "Each one holds the file, the date and the state. "
-             "It holds the note of the user if rejected, the merge date and the measured verdict. "
+             "It holds the note of the user if rejected and the merge date. "
+             "It holds the days on which a friction of the same chain came back after the rule merged. "
              "It also holds the rationale and the lines added and removed. "
              "It has no owner changes and no model changes. Read those with read_past_reflection (harness_proposals)."),
             {"type": "object", "properties": {"limit": {"type": "integer", "description": f"1 to {PAST_CAP}"}},

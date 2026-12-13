@@ -57,6 +57,8 @@ def describe(p: dict) -> str:
         what += f"; the owner's note: {p['note'] or '(none)'}"
     if p["merged_at"]:
         what += f"; merged {p['merged_at'][:10]}"
+    if p.get("came_back"):
+        what += f"; the friction came back after this rule, on {', '.join(p['came_back'])}"
     lines = [f"- {p['target']} ({p['created_at'][:10]}): {what}",
              f"  rationale: {p['payload'].get('rationale', '')}"]
     lines += [f"  {line}" for line in change_lines(p["payload"].get("diff", "")).splitlines()]

@@ -137,6 +137,7 @@ Do not fit the change to one case:
 - Write the rule behind the friction, not the fix for one case. Name no file, ticket or person from one incident.
 - Prefer no change. If a case-by-case answer is better, set needs_change to false.
 - Read the file first. If a line already covers the friction, sharpen that line. Do not add a second line.
+  list_past_file_proposals says when a friction came back after a merged rule. Sharpen that rule. Do not add a second rule.
 - Keep the change small: one to a few lines. Do not add a section for one incident.
 - Do not propose again what the user rejected for the same reason.
 - Never propose a change for the pipeline of wisen. That is a bug in wisen. Set needs_change to false and say so.
