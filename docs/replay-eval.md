@@ -51,6 +51,8 @@ Add `--failure` during labeling to record a known cause (agent/model, rule wordi
 
 ## Monitor retention and field exposure
 
+**Being replaced (plan step 13, not built).** The weekly cumulative replay and the two-week field verdict below stay on `main` for now. Code checks over the nightly run's data replace them: a friction that comes back, a rule that a later proposal strengthens, and the pass and fail counts of watched situations. The field metrics stay only as an alarm.
+
 On the laptop, schedule a weekly command with a unique output path. Add every earlier merged rule manifest via repeated `--retain` flags so cumulative replay includes their file changes; list the later manifest as the primary input. The report flags statistically supported regressions of prior gains and reports holdout transfer separately.
 
 ```sh
