@@ -678,8 +678,9 @@ stateDiagram-v2
     proposed --> rejected: human rejects (note goes to the model)
     proposed --> expired: no decision before expires_at
     proposed --> superseded: a newer proposal for the same file
-    approved --> applied: laptop commits the branch
+    approved --> replaying: laptop commits the branch
     approved --> failed: file changed, path refused, git error
+    replaying --> applied: the replay agent ends; its verdict is on the card (could not test too)
     applied --> merged: branch reached the default branch (or its PR merged)
     applied --> abandoned: branch deleted (or its PR closed) unmerged
     merged --> measuring: N weeks after merge

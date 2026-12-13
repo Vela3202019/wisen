@@ -8,6 +8,16 @@ All notable changes to wisen are recorded here. The format follows
 
 ### Added
 
+- An approved file proposal is now replayed before you merge it. Approving makes
+  the branch as before and moves the proposal to `replaying`; a replay agent (a
+  new Claude Agent SDK session on your subscription, with the replay skill) picks
+  moments from your past sessions, builds each from the real session file, and
+  runs it 5 times with the old harness files and 5 times with the proposal, in the
+  original harness (Claude Code or Pi) with the recorded model. Every shell call is
+  sealed: no network, writes only to a scratch folder. The card shows the verdict
+  (better, worse, no change, could not test) and the pass counts; merging stays
+  yours. `[replay]` in the config sets the cap on runs and can turn it off. See
+  [the replay](docs/gardener.md#the-replay).
 - One Show proposals / Fold all proposals button hides the entire proposal list
   by default, keeping reflections near the top. The choice persists in the
   current tab; proposal notification links still open the right card.
