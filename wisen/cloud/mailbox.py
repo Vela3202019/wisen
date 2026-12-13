@@ -787,14 +787,44 @@ class Mailbox:
             for u in self.packets(user_id, "proposal_update", 5000):
                 if u.get("replay"):
                     details.setdefault(u["proposal_id"], {"decision": None, "outcome": None})["replay"] = u["replay"]
+            shared: dict = {}   # what every server-written card reads, read once
             for a in self.packets(user_id, "after_merge", 5000):   # the latest card of a merged rule
-                details.setdefault(a["proposal_id"], {"decision": None, "outcome": None})["after_merge"] = a["card"]
+                details.setdefault(a["proposal_id"], {"decision": None, "outcome": None})["after_merge"] = (
+                    self._server_card(user_id, a, shared) if a.get("chain_checks_on") == "server" else a["card"])
             for r in conn.execute("SELECT key, at FROM cloud_state WHERE user_id = ? "
                                   "AND key LIKE 'dashboard:closed:%'", (user_id,)):
                 d = details.setdefault(r["key"].removeprefix("dashboard:closed:"),
                                        {"decision": None, "outcome": None})
                 d["closed_at"] = r["at"]
         return details
+
+    def _server_card(self, user_id: str, packet: dict, shared: dict) -> str:
+        """The card of a merged rule in stage B: the laptop sent check 3 (counts) and the day of the merge; checks
+        1 and 2 run here, from every reflection and proposal the server holds, by the same code as a single
+        laptop (wisen/gardener/after_merge.py `chain_checks`). A piece of data the server lacks makes them
+        "incomplete", not "no"."""
+        from wisen.gardener import after_merge
+
+        store, pid = self.store(user_id), packet["proposal_id"]
+        if not shared:
+            shared.update(days=after_merge.chain_days(store), proposals=after_merge.chain_proposals(store), merged={
+                u["proposal_id"]: u["at"] for u in self.packets(user_id, "proposal_update", 5000)
+                if u["to_state"] == "merged"})
+        merged_at = shared["merged"].get(pid)
+        row = next((r for r in after_merge._rows(store, "SELECT payload FROM proposals WHERE user_id = ? AND id = ?", pid)), None)
+        chain_id = json.loads(row["payload"]).get("chain_id") if row else None
+        st = after_merge.Status(
+            proposal_id=pid, merged_on=packet["merged_on"], chain_id=chain_id, watched=packet["watched"], chain_days=[],
+            later_proposals=[], right=packet["right"], wrong=packet["wrong"], alarm=packet.get("alarm"),
+            chain_checks_on="server")
+        if row is None:
+            st.incomplete = "the server does not hold this proposal"
+        elif merged_at is None or packet["merged_on"] is None:
+            st.incomplete = "the server holds no merge time for this rule"
+        else:
+            st.chain_days, st.later_proposals = after_merge.chain_checks(
+                shared["days"], shared["proposals"], pid, chain_id, packet["merged_on"], merged_at)
+        return after_merge.card(st)
 
     def close_card(self, user_id: str, proposal_id: str, closed: bool) -> None:
         """Archive a dashboard card, not its branch or GitHub PR. Keep this

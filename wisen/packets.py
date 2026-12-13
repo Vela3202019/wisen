@@ -13,7 +13,8 @@ models on receipt, so the schema is the privacy boundary at both ends.
                applied, merged, measured, …), with its branch, the replay's
                verdict as counts, and measured numbers
   after_merge  the card text of a merged rule: how often its situation came up since the merge, right and wrong
-               (wisen/gardener/after_merge.py). Counts and dates only, made by code
+               (wisen/gardener/after_merge.py). Counts and dates only, made by code. In stage B the server runs
+               checks 1 and 2 itself, so the laptop sends check 3 as counts and the merge day
   metrics      one day's verification-loop numbers (no text)
   job_status   how a device job ended: state, timings, error class (and, for
                a publish job, the pull request it opened)
@@ -44,6 +45,7 @@ from pydantic import (
     StringConstraints,
     ValidationError,
     ValidationInfo,
+    model_validator,
 )
 
 from wisen import config
@@ -258,6 +260,21 @@ class CloudAfterMerge(BaseModel):
     dates. It holds no text of the owner's sessions. The latest packet of a proposal replaces the one before."""
     proposal_id: HexId
     card: Text
+    # Set when the server runs checks 1 and 2 (stage B): the laptop then sends check 3 as counts and the day of the
+    # merge, and the server writes the card from its own data. No text of a session: dates and counts only.
+    chain_checks_on: Literal["server"] | None = None
+    merged_on: Date | None = None
+    watched: bool | None = None
+    right: Annotated[int, Field(ge=0, le=1_000_000)] | None = None
+    wrong: Annotated[int, Field(ge=0, le=1_000_000)] | None = None
+    alarm: Text | None = None
+
+    @model_validator(mode="after")
+    def _server_checks_are_whole(self):
+        """A card the server writes needs all of check 3 and the merge day: a half packet is refused at the door."""
+        if self.chain_checks_on == "server" and None in (self.merged_on, self.watched, self.right, self.wrong):
+            raise ValueError("server checks need merged_on, watched, right and wrong")
+        return self
 
 
 class ProposalUpdate(BaseModel):
@@ -421,8 +438,11 @@ def proposal_update_packet(update: dict, *, user: str | None = None, device_id: 
                    user, device_id)
 
 
-def after_merge_packet(proposal_id: str, card: str, *, user: str | None = None, device_id: str | None = None) -> dict:
-    content = {"proposal_id": proposal_id, "card": card}
+def after_merge_packet(proposal_id: str, card: str, *, server_checks: dict | None = None, user: str | None = None,
+                       device_id: str | None = None) -> dict:
+    """`server_checks`: merged_on, watched, right, wrong, alarm, when the server runs checks 1 and 2."""
+    content = {"proposal_id": proposal_id, "card": card,
+               **({"chain_checks_on": "server", **server_checks} if server_checks else {})}
     return _packet("after_merge", validate(CloudAfterMerge, content, "after merge packet", extra="forbid"), user, device_id)
 
 

@@ -27,6 +27,7 @@ python3 -m tests.test_replay         # the replay of an approved proposal: faked
 python3 -m tests.test_harness_proposals  # the Synthesizer's harness tools, checks and job steps; fake models
 python3 -m tests.test_stage_b        # stage B: two laptops, the server reflects; fake models
 python3 -m tests.test_paired_watch  # stage B: the watch list reaches the laptop's Observer; the card counts
+python3 -m tests.test_paired_checks  # stage B: checks 1 and 2 of a merged rule run on the server, on every day it holds
 python3 -m tests.test_telegram       # Telegram bot against a fake Bot API
 ```
 

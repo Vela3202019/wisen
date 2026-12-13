@@ -185,7 +185,7 @@ def test_card_text_not_enough_data_until_five_then_right_and_wrong():
     _observed(store, "2026-12-15", (f"{PID[:8]}-c1", "no"))
     text = after_merge.card(_status(store))
     assert text.startswith("Came up 5 times since the merge: right 4, wrong 1.") and "not enough data" not in text.lower()
-    assert text.endswith("No friction of its chain has come back since the merge.")
+    assert text.endswith("No friction of its chain has come back since the merge. Checks 1 and 2 ran on this machine, on the days it holds.")
     print("✓ card: not enough data yet until the situation came up 5 times, then right A, wrong B")
 
 
@@ -265,7 +265,7 @@ def test_the_card_goes_up_as_a_packet_and_the_server_shows_the_latest():
 
     store = _store()
     _add_rule(store)
-    assert _cards(store) == {PID: after_merge.card(_status(store))}
+    assert {pid: after_merge.card(st) for pid, st in _cards(store).items()} == {PID: after_merge.card(_status(store))}
     with store.transaction() as conn:                                                # a proposal kept local never goes up
         conn.execute("INSERT INTO cloud_state (user_id, key, value, at) VALUES ('local', ?, 'x', ?)",
                      (f"local:proposal:{PID}", MERGED))

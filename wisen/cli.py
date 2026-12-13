@@ -229,7 +229,7 @@ def _reset(args) -> None:
 async def _gardener(args) -> None:
     """Local-only mode's approval inbox; with a paired server, decide in its
     dashboard instead (the server is the authority for decisions)."""
-    from wisen.cloud.worker import drain, tend
+    from wisen.cloud.worker import drain, stage_b, tend
     from wisen.gardener import after_merge
     from wisen.gardener.applier import git_row
     from wisen.gardener.loop import on_decided
@@ -263,7 +263,7 @@ async def _gardener(args) -> None:
     if args.gardener_cmd in ("list", "status"):
         rows = await proposals.list(states=None if args.all else ("proposed", "approved", "replaying", "applied",
                                                                   "merged", "measuring"))
-        cards = await asyncio.to_thread(after_merge.cards, store)   # a card for each merged rule, from the nightly data
+        cards = await asyncio.to_thread(lambda: after_merge.cards(store, server_checks=stage_b()))   # a card for each merged rule, from the nightly data
         if getattr(args, "json", False):
             print(json.dumps([{
                 "id": p.id, "state": p.state, "target": p.target,

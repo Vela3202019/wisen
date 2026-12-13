@@ -180,15 +180,24 @@ def _updates(store: SqliteStore) -> list[dict]:
     return updates
 
 
-def _cards(store: SqliteStore) -> dict[str, str]:
-    """The card text of each merged rule whose proposal was uploaded: it is read from the nightly data every time,
-    and a card that did not change is not sent again (its packet id is the same)."""
+def _cards(store: SqliteStore) -> dict:
+    """The status of each merged rule whose proposal was uploaded: it is read from the nightly data every time,
+    and a card that did not change is not sent again (its packet id is the same). In stage B the server runs checks
+    1 and 2 for a rule it drafted, so the laptop sends only check 3 for it."""
     from wisen.gardener import after_merge
 
     with closing(store._connect()) as conn:
         local = {r["key"].removeprefix("local:proposal:") for r in conn.execute(
             "SELECT key FROM cloud_state WHERE user_id = ? AND key LIKE 'local:proposal:%'", (store.user_id,))}
-    return {pid: text for pid, text in after_merge.cards(store).items() if pid not in local}
+    return {pid: st for pid, st in after_merge.statuses(store, server_checks=stage_b()).items() if pid not in local}
+
+
+def _card_packet(pid: str, st, who: dict) -> dict:
+    from wisen.gardener import after_merge
+
+    server_checks = ({"merged_on": st.merged_on, "watched": st.watched, "right": st.right, "wrong": st.wrong,
+                      "alarm": st.alarm} if st.chain_checks_on == "server" else None)
+    return after_merge_packet(pid, after_merge.card(st), server_checks=server_checks, **who)
 
 
 def _metrics(store: SqliteStore) -> list[dict]:
@@ -225,9 +234,9 @@ async def sync_up(client: CloudClient, store: SqliteStore) -> int:
         sent += await _upload(client, store, key, lambda u=u: proposal_update_packet(u, **who))
         if await asyncio.to_thread(_get, store, key) is None:
             stuck.add(u["proposal_id"])
-    for proposal_id, card in (await asyncio.to_thread(_cards, store)).items():
+    for proposal_id, st in (await asyncio.to_thread(_cards, store)).items():
         sent += await _upload(client, store, f"sent:after_merge:{proposal_id}",
-                              lambda proposal_id=proposal_id, card=card: after_merge_packet(proposal_id, card, **who))
+                              lambda proposal_id=proposal_id, st=st: _card_packet(proposal_id, st, who))
     for doc in await asyncio.to_thread(_metrics, store):
         sent += await _upload(client, store, f"sent:metrics:{doc['date']}", lambda doc=doc: metrics_packet(
             doc, **who))

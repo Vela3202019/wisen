@@ -419,6 +419,25 @@ def test_the_after_merge_card_leaves_as_code_made_text_and_nothing_else():
     print("✓ egress: the after-merge card is redacted, capped and has no other field")
 
 
+def test_the_after_merge_card_for_server_checks_adds_only_a_day_and_counts():
+    """In stage B the laptop sends check 3 as counts and the merge day, so the server can write the card from its
+    own data. A text value in a count, or a field beyond these, is rejected."""
+    from wisen.packets import after_merge_packet
+    checks = {"merged_on": "2026-12-10", "watched": True, "right": 3, "wrong": 2, "alarm": None}
+    packet = after_merge_packet("a" * 32, "Came up 5 times.", server_checks=checks, user="local")
+    egress.check(packet)
+    assert packet["chain_checks_on"] == "server" and packet["right"] == 3
+    for bad in ({**checks, "right": "CANARY_BEHAVIOR_CHECK"}, {**checks, "merged_on": "CANARY_BEHAVIOR_CHECK"},
+                {**checks, "question": "CANARY_BEHAVIOR_CHECK"}, {**checks, "right": -1}):
+        try:
+            egress.check(after_merge_packet("a" * 32, "x", server_checks=bad, user="local"))
+        except egress.EgressRejected as e:
+            assert "CANARY_BEHAVIOR_CHECK" not in str(e)
+        else:
+            raise AssertionError(f"left the machine: {bad}")
+    print("✓ egress: the server-checks card adds a day and counts, nothing else")
+
+
 if __name__ == "__main__":
     test_no_marker_leaves()
     test_allow_listed_fields_round_trip()
@@ -433,6 +452,7 @@ if __name__ == "__main__":
     test_packet_id_is_stable_content_hash()
     test_replay_verdict_leaves_as_counts()
     test_the_after_merge_card_leaves_as_code_made_text_and_nothing_else()
+    test_the_after_merge_card_for_server_checks_adds_only_a_day_and_counts()
     test_rejected_doc_is_skipped_without_its_text()
     test_log_records_sends_without_content()
     print("\nall egress tests passed")
