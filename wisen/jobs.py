@@ -649,6 +649,6 @@ def get_engine() -> JobEngine:
 
         _engine = JobEngine(get_store(), {
             "synthesize": run_synthesis_job,
-            **gardener,  # garden, gardener-resume, apply-proposal, measure-proposal, expire-proposal
+            **gardener,  # apply-proposal, replay-proposal, measure-proposal, expire-proposal
         })
     return _engine

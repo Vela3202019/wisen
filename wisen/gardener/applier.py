@@ -189,9 +189,10 @@ def move_id(kind: str, store: SqliteStore, proposal_id: str) -> str:
 
 
 def record_applied(store: SqliteStore, proposals: Proposals, proposal_id: str, info: dict, made: dict) -> None:
-    now, request_id = ts(proposals.clock()), move_id("applied", store, proposal_id)
+    """The branch exists: record where it lives and move approved -> replaying (wisen/replay/job.py moves it on)."""
+    now, request_id = ts(proposals.clock()), move_id("replaying", store, proposal_id)
     with store.transaction() as conn:
-        proposals.transition_in(conn, proposal_id, "approved", "applied", request_id, "applier", info["branch"])
+        proposals.transition_in(conn, proposal_id, "approved", "replaying", request_id, "applier", info["branch"])
         conn.execute(
             "INSERT INTO proposal_git (proposal_id, user_id, git_dir, work_tree, path, branch, base_commit, "
             "commit_sha, new_blob, applied_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "

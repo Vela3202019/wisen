@@ -67,6 +67,7 @@ from wisen.packets import (
     usage_packet,
 )
 from wisen.proposals import DECISIONS, IllegalTransition, Proposal, Proposals, _proposal
+from wisen.replay.report import card as replay_card
 from wisen.store import SqliteStore
 from wisen.usage import ClaudeThrottled, claude_usage, codex_usage
 
@@ -98,7 +99,7 @@ def stage_b() -> bool:
 
 
 # The moves the laptop is the authority for (cloud-architecture §6.1).
-GIT_STATES = ("applied", "failed", "merged", "abandoned", "measuring", "kept", "revert_proposed")
+GIT_STATES = ("replaying", "applied", "failed", "merged", "abandoned", "measuring", "kept", "revert_proposed")
 
 
 # ── local bookkeeping ─────────────────────────────────────────────────────────
@@ -153,9 +154,10 @@ def _updates(store: SqliteStore) -> list[dict]:
     with closing(store._connect()) as conn:
         rows = conn.execute(
             f"SELECT e.proposal_id, e.request_id, e.from_state, e.to_state, e.note, e.at, g.branch, "
-            f"g.merged_at, m.result "
+            f"g.merged_at, m.result, r.report "
             f"FROM proposal_events e LEFT JOIN proposal_git g ON g.proposal_id = e.proposal_id "
             f"LEFT JOIN proposal_measures m ON m.proposal_id = e.proposal_id "
+            f"LEFT JOIN proposal_replays r ON r.proposal_id = e.proposal_id AND e.from_state = 'replaying' "
             f"WHERE e.user_id = ? AND e.to_state IN ({', '.join('?' * len(GIT_STATES))}) "
             f"AND NOT EXISTS (SELECT 1 FROM cloud_state c "
             f"WHERE c.user_id = e.user_id AND c.key = 'local:proposal:' || e.proposal_id) ORDER BY e.id",
@@ -170,9 +172,10 @@ def _updates(store: SqliteStore) -> list[dict]:
         updates.append({"proposal_id": r["proposal_id"], "request_id": r["request_id"],
                         "from_state": r["from_state"], "to_state": r["to_state"],
                         "at": (r["merged_at"] or r["at"]) if r["to_state"] == "merged" else r["at"],
-                        "branch": r["branch"] if r["to_state"] in ("applied", "merged") else None,
+                        "branch": r["branch"] if r["to_state"] in ("replaying", "applied", "merged") else None,
                         "note": r["note"] if r["to_state"] in ("failed", "kept", "revert_proposed") else None,
-                        "measure": measure})
+                        "measure": measure,
+                        "replay": replay_card(json.loads(r["report"])) if r["report"] else None})
     return updates
 
 

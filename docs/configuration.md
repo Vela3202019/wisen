@@ -36,5 +36,9 @@ The three that matter:
   logged-in CLI, the nightly synthesis still saves the reflection. The
   chat skips with one line saying what to set. Evals
   (`wisen eval`) always use an API model.
+- **`[replay]`**: the replay of an approved proposal ([how it works](gardener.md#the-replay)).
+  It runs on your Claude subscription and refuses when `ANTHROPIC_API_KEY` is set.
+  `enabled` (`WISEN_REPLAY`) turns it off, `max_runs` (`WISEN_REPLAY_MAX_RUNS`) caps the
+  runs per replay (default 50), `model` (`WISEN_REPLAY_MODEL`) is the replay agent's own model.
 - **`[paths]`**: where your agents' dot-dirs and git repos live. Point
   `root_dir` at a synced copy to reflect on another machine.

@@ -767,8 +767,9 @@ class Mailbox:
 
     def inbox_details(self, user_id: str) -> dict[str, dict]:
         """Per proposal, for the dashboard's change log: the decision (with
-        its note and who made it) and the latest outcome after it (failed
-        with its reason, merged, kept, …)."""
+        its note and who made it), the latest outcome after it (failed
+        with its reason, merged, kept, …), and the replay agent's verdict
+        and counts once it has one."""
         details: dict[str, dict] = {}
         with closing(self._db._connect()) as conn:
             rows = conn.execute("SELECT proposal_id, to_state, note, at, actor FROM proposal_events "
@@ -779,6 +780,9 @@ class Mailbox:
                     d["decision"] = {"decision": r["to_state"], "note": r["note"], "at": r["at"], "actor": r["actor"]}
                 elif r["to_state"] != "proposed":
                     d["outcome"] = {"state": r["to_state"], "note": r["note"], "at": r["at"]}
+            for u in self.packets(user_id, "proposal_update", 5000):
+                if u.get("replay"):
+                    details.setdefault(u["proposal_id"], {"decision": None, "outcome": None})["replay"] = u["replay"]
             for r in conn.execute("SELECT key, at FROM cloud_state WHERE user_id = ? "
                                   "AND key LIKE 'dashboard:closed:%'", (user_id,)):
                 d = details.setdefault(r["key"].removeprefix("dashboard:closed:"),

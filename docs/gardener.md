@@ -86,13 +86,45 @@ The loop is propose, approve, apply as a branch, measure weeks later:
 2. You approve, reject with a note, or let it expire after 7 days. The note
    reaches the Synthesizer the next night through `list_past_file_proposals`.
 3. An approval becomes a git branch (`wisen/gardener/<proposal id>`) on your
-   laptop. With a server, the approved card then shows the branch's diff and
-   a **Push & create PR** button: the laptop pushes that one branch to the
-   repo's remote and opens a pull request with the `gh` CLI (title, rationale
-   and evidence in the description), and the card shows the link. wisen never
-   pushes to, or merges into, a default branch; merging is yours.
-4. Two weeks after a merge, the eval loop compares field metrics before and
+   laptop, and the proposal moves to `replaying` (see [The replay](#the-replay)).
+4. When the replay ends, the card shows its verdict and the branch's diff. With
+   a server it also has a **Push & create PR** button: the laptop pushes that
+   one branch to the repo's remote and opens a pull request with the `gh` CLI
+   (title, rationale and evidence in the description), and the card shows the
+   link. wisen never pushes to, or merges into, a default branch; merging is
+   yours.
+5. Two weeks after a merge, the eval loop compares field metrics before and
    after. A change that made things worse gets a revert proposal.
+
+## The replay
+
+Your approval is also the yes to test the change. The laptop starts a new Claude
+Agent SDK session on your subscription (`ANTHROPIC_API_KEY` must not be set: a
+replay never bills a key), with the [replay skill](../wisen/replay/SKILL.md) as its
+only instructions and no setting, skill or hook of yours. The agent picks cases
+from your history: the turns the proposal's evidence quotes (targeted) and 2 or 3
+turns where the agent did well and nobody corrected it (clean). For each case it
+writes one yes or no behavior check, which locks before any run. wisen builds the
+case from the real session file:
+
+- the session cut right before your message, every line as it is, with the system
+  prompt and the model that the session recorded (no record, no case);
+- a clone of the project's repo that holds only the history up to that moment, no
+  ref, a remote that cannot be reached, plus the files the session had written;
+- shims for outside tools (`gh`, `vercel`, `curl`, ...) that answer only what the
+  original turn recorded for the same call; every other command runs for real
+  inside the seal; `date` stands at the cut.
+
+Each case then runs 5 times with the harness files as they were (arm A) and 5
+times with the proposal applied (arm B), in the harness of the original session
+(Claude Code or Pi) with its recorded model. Every shell call of the agent under
+test is sealed: no network, writes only to the run's folder (macOS `sandbox-exec`;
+elsewhere the replay says "could not test"). The agent grades each run (dropped as
+contaminated, or yes or no); code counts the grades into `report.json` in
+`~/.wisen/replays/<proposal id>/` and sets the verdict: **better**, **worse**,
+**no change** or **could not test**. A cap bounds the runs per replay
+(`[replay].max_runs`, 50). Only the verdict and the counts reach a paired server.
+Owner and model proposals have no file and no branch, so they are not replayed.
 
 Files outside any repo, such as `~/.claude/CLAUDE.md` and personal skills,
 are tracked in a git repo wisen keeps for them (`~/.wisen/gardener/home.git`),

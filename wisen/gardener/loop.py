@@ -29,10 +29,11 @@ from wisen.gardener.targets import Refused, Target, resolve
 from wisen.jobs import JobContext, JobEngine, ts
 from wisen.llm import agent_model_name
 from wisen.proposals import Proposals, expire_proposal_job
+from wisen.replay.job import HANDLERS as replay_handlers
 from wisen.store import SqliteStore
 
 EXPIRES_AFTER = timedelta(days=7)
-OPEN = ("proposed", "approved", "applied")
+OPEN = ("proposed", "approved", "replaying", "applied")
 
 
 # The replay runner's interface (wisen/evals/runner.py); a test swaps in a fake.
@@ -219,32 +220,44 @@ async def expire_job(ctx: JobContext, args: dict) -> dict:
 
 # ── apply ─────────────────────────────────────────────────────────────────────
 
+async def queue_replay(ctx: JobContext, proposal_id: str) -> str:
+    """Queue the replay of a proposal whose branch exists. Keyed by the approval, so queuing twice is one job."""
+    approval = await asyncio.to_thread(applier.attempt, ctx.engine.store, proposal_id)
+    job = await ctx.engine.enqueue("replay-proposal", {"proposal_id": proposal_id},
+                                   request_id=f"replay:{proposal_id}:{approval}", max_attempts=2)
+    return job.id
+
+
 async def apply_job(ctx: JobContext, args: dict) -> dict:
     store, proposal_id = ctx.engine.store, args["proposal_id"]
     proposals = Proposals(store, ctx.engine.clock)
     p = await proposals.get(proposal_id)
-    if p is None or p.state != "approved":
+    if p is None or p.state not in ("approved", "replaying"):
         return {"state": p.state if p else None}
-    info = await ctx.step("check", lambda: asyncio.to_thread(applier.check, store, proposal_id), replay_safe=True,
-                          output=dict)
-    reason = info.get("refused")
-    if reason is None:
-        try:
-            # Replay-safe by construction: the same journaled base and the
-            # approval's time make the same commit, and the branch is created
-            # only if it is absent, so a rerun cannot make a second one.
-            made = await ctx.step("commit", lambda: asyncio.to_thread(
-                applier.commit, info, proposal_id, p.target, p.payload["rationale"], p.payload["diff"]),
-                replay_safe=True, output=dict)
-        except Refused as e:
-            reason = str(e)
-    if reason is not None:
-        await ctx.step("refuse", lambda: asyncio.to_thread(applier.record_failed, proposals, proposal_id, reason),
-                       replay_safe=True)
-        return {"failed": reason}
-    await ctx.step("record", lambda: asyncio.to_thread(
-        applier.record_applied, store, proposals, proposal_id, info, made), replay_safe=True)
-    return {"branch": info["branch"], "commit": made["commit"]}
+    if p.state == "approved":
+        info = await ctx.step("check", lambda: asyncio.to_thread(applier.check, store, proposal_id),
+                              replay_safe=True, output=dict)
+        reason = info.get("refused")
+        if reason is None:
+            try:
+                # Replay-safe by construction: the same journaled base and the
+                # approval's time make the same commit, and the branch is created
+                # only if it is absent, so a rerun cannot make a second one.
+                made = await ctx.step("commit", lambda: asyncio.to_thread(
+                    applier.commit, info, proposal_id, p.target, p.payload["rationale"], p.payload["diff"]),
+                    replay_safe=True, output=dict)
+            except Refused as e:
+                reason = str(e)
+        if reason is not None:
+            await ctx.step("refuse", lambda: asyncio.to_thread(applier.record_failed, proposals, proposal_id, reason),
+                           replay_safe=True)
+            return {"failed": reason}
+        await ctx.step("record", lambda: asyncio.to_thread(
+            applier.record_applied, store, proposals, proposal_id, info, made), replay_safe=True)
+    # The branch exists and the proposal is `replaying`: a replay agent tests it (wisen/replay/job.py).
+    await ctx.step("queue-replay", lambda: queue_replay(ctx, proposal_id), replay_safe=True, output=str)
+    row = await asyncio.to_thread(applier.git_row, store, proposal_id)
+    return {"branch": row["branch"], "commit": row["commit_sha"]}
 
 
 # ── measure ───────────────────────────────────────────────────────────────────
@@ -324,6 +337,7 @@ async def measure_job(ctx: JobContext, args: dict) -> dict:
 
 
 HANDLERS = {
+    **replay_handlers,
     "apply-proposal": apply_job,
     "measure-proposal": measure_job,
     "expire-proposal": expire_job,

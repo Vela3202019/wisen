@@ -64,6 +64,15 @@ git_scan_dirs = "~/Developer"
 # Default: each repo's `git config user.email`.
 # owner_email = "you@example.com"
 
+[replay]
+# After you approve a file proposal, a replay agent tests its branch on your Claude subscription: it replays
+# real moments from your past sessions with and without the change, and its verdict shows on the proposal card.
+# Each replay spends subscription runs; the cap below bounds it.
+# enabled = true          # WISEN_REPLAY: false skips every replay (the card says "could not test")
+# max_runs = 50           # WISEN_REPLAY_MAX_RUNS: 5 runs x 2 arms x 5 cases
+# model = "sonnet"        # WISEN_REPLAY_MODEL: the replay agent itself (the runs use each session's recorded model)
+# dir = "~/.wisen/replays"  # WISEN_REPLAY_DIR: scratch folders and report.json files
+
 [cloud]
 # Stage B with a paired server (WISEN_CLOUD_STAGE): "b" sends the Observer's
 # notes on each day and the current text of the files the Gardener may edit

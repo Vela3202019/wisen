@@ -7,7 +7,9 @@ transitions.
     proposed  --> approved | rejected   a human decision, through decide()
     proposed  --> expired               no decision before expires_at
     proposed  --> superseded            a newer proposal for the same file
-    approved  --> applied | failed      the laptop committed the branch, or could not
+    approved  --> replaying | failed    the laptop committed the branch, or could not
+    replaying --> applied               the replay agent finished; its report is on the card
+                                        (any verdict, "could not test" too: it never strands a branch)
     applied   --> merged | abandoned    the branch reached the default branch, or was deleted
     merged    --> measuring             N weeks after merge
     measuring --> kept | revert_proposed
@@ -40,7 +42,8 @@ from wisen.store import SqliteStore
 # except `failed`, which only `reset()` returns to `proposed`.
 TRANSITIONS: dict[str, frozenset[str]] = {
     "proposed": frozenset({"approved", "rejected", "expired", "superseded"}),
-    "approved": frozenset({"applied", "failed"}),
+    "approved": frozenset({"replaying", "failed"}),
+    "replaying": frozenset({"applied"}),
     "applied": frozenset({"merged", "abandoned"}),
     "merged": frozenset({"measuring"}),
     "measuring": frozenset({"kept", "revert_proposed"}),

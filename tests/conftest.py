@@ -5,6 +5,7 @@ pytest item that runs the script in a subprocess, so `pytest` covers them all
 without importing them (importing would run them, and their env setup would
 leak into the other modules).
 """
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,10 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# A pytest run never starts a live replay agent from an approved proposal: it would spend the owner's Claude
+# subscription. The tests that approve one install a fake agent first (tests/replay_fakes.py).
+os.environ.setdefault("WISEN_REPLAY", "off")
 
 # Manual tools, not tests: test_synthesis calls the configured LLM on today's
 # real sessions; test_search prints matches for a query given on the command line.

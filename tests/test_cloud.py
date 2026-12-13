@@ -54,6 +54,7 @@ os.environ.pop("GITHUB_TOKEN", None)  # the git connector stays offline
 
 import httpx
 
+from tests import replay_fakes
 from tests.test_egress import (
     ABS_PATH,
     EMAIL,
@@ -84,6 +85,8 @@ from wisen.packets import (
 )
 from wisen.proposals import Proposals
 from wisen.store import SqliteStore, get_store
+
+replay_fakes.install(_TMP)
 from wisen.synthesis import agent, history_tools, search_observer
 from wisen.synthesis import job as synthesis_job
 from wisen.synthesis.schema import DayObservation, ReflectionDraft
@@ -437,7 +440,7 @@ async def check_publish():
                                request_id=f"publish-test:{target}", actor="gardener")
         if applied:
             await local.decide(p.id, "approved", request_id=f"cli:{uuid.uuid4().hex}", actor="cli")
-            await local.transition(p.id, "approved", "applied", request_id=f"applied:{p.id}", actor="applier")
+            await replay_fakes.applied(local, p.id, f"applied:{p.id}", "applier")
         return p
 
     repo, other = await make("shop:CLAUDE.md"), await make("shop:AGENTS.md")
@@ -528,7 +531,7 @@ async def check_close_cards():
                                    request_id=uuid.uuid4().hex, actor="gardener")
         if applied:
             await proposals.decide(p.id, "approved", request_id=uuid.uuid4().hex, actor="web")
-            await proposals.transition(p.id, "approved", "applied", request_id=uuid.uuid4().hex, actor="laptop")
+            await replay_fakes.applied(proposals, p.id, uuid.uuid4().hex, "laptop")
         return p
 
     applied, pending, publishing, racing = await make(), await make(False), await make(), await make()
@@ -645,7 +648,7 @@ async def check_prepairing_proposals():
     still_open = await make("wisen:E.md", days=60)
     early.now += timedelta(days=1)
     await local.decide(merged.id, "approved", request_id=f"cli:{'1' * 32}", actor="cli")
-    await local.transition(merged.id, "approved", "applied", request_id=f"applied:{merged.id}", actor="applier")
+    await replay_fakes.applied(local, merged.id, f"applied:{merged.id}", "applier")
     await local.transition(merged.id, "applied", "merged", request_id=f"merged:{merged.id}", actor="merge-check")
     await local.decide(rejected.id, "rejected", request_id=f"cli:{'2' * 32}", actor="cli", note="too vague")
     await local.decide(too_big.id, "rejected", request_id=f"cli:{'3' * 32}", actor="cli")

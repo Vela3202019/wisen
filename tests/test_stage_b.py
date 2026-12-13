@@ -58,6 +58,7 @@ from pydantic_ai import (
 )
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
+from tests import replay_fakes
 from tests.test_egress import ABS_PATH, EMAIL, FAKE_KEY, MARKERS, _poisoned_doc
 from wisen import jobs as jobs_mod
 from wisen import store as store_mod
@@ -81,6 +82,8 @@ from wisen.proposals import Proposals
 from wisen.redact import redact
 from wisen.synthesis import agent, history_tools, search_observer
 from wisen.synthesis.schema import DayObservation, ReflectionDraft
+
+replay_fakes.install(_TMP)
 
 # the Observer saves a trace of each run: not in the developer's ~/.wisen
 search_observer.TRACE_DIR = Path(tempfile.mkdtemp())

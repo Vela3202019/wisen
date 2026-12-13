@@ -572,11 +572,12 @@ async def check_proposals(tmp: str):
     assert first == second == resent and first.decision == "approved", (first, second)
     assert (await props.get(p.id)).state == "approved"
 
-    applied = await props.transition(p.id, "approved", "applied", request_id="apply-1", actor="laptop")
-    assert await props.transition(p.id, "approved", "applied", request_id="apply-1", actor="laptop") == applied
+    replaying = await props.transition(p.id, "approved", "replaying", request_id="apply-1", actor="laptop")
+    assert await props.transition(p.id, "approved", "replaying", request_id="apply-1", actor="laptop") == replaying
+    await props.transition(p.id, "replaying", "applied", request_id="replayed-1", actor="replay")
     trail = [(e.from_state, e.to_state, e.actor) for e in await props.history(p.id)]
     assert trail == [(None, "proposed", "gardener"), ("proposed", "approved", "telegram"),
-                     ("approved", "applied", "laptop")], trail
+                     ("approved", "replaying", "laptop"), ("replaying", "applied", "replay")], trail
 
     # Expiry: a stored timer job, written with the proposal, expires it.
     engine = JobEngine(store, {"expire-proposal": expire_proposal_job}, clock=clock)

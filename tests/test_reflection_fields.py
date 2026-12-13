@@ -260,12 +260,12 @@ def test_conversion_maps_what_maps_and_invents_nothing():
     print("✓ conversion: mapped from the sources, empty where there is none, no evidence id invented")
 
 
-def _old_store(docs: list[dict], steps_left: int = 2) -> Path:
-    """A store file `steps_left` steps before the current schema (by default before both conversions),
+def _old_store(docs: list[dict], version: int = 6) -> Path:
+    """A store file at schema `version` (by default 6: before both conversions, which are migrations 7 and 8),
     holding the given Reflections."""
     path = Path(tempfile.mkdtemp()) / "wisen.db"
     conn = sqlite3.connect(path)
-    migrate(conn, "core", MIGRATIONS[:-steps_left])
+    migrate(conn, "core", MIGRATIONS[:version])
     for user, doc in docs:
         conn.execute("INSERT INTO reflections (user_id, date, doc) VALUES (?, ?, ?)", (user, doc["date"], json.dumps(doc)))
     conn.commit()
@@ -305,7 +305,7 @@ def test_the_database_is_copied_before_the_conversion_and_only_when_there_is_som
     assert str(bak) in out.getvalue()                                       # the log line says where it is
     saved = sqlite3.connect(bak)
     assert saved.execute("SELECT doc FROM reflections ORDER BY user_id, date").fetchall() == before   # the old shape
-    assert saved.execute("SELECT version FROM schema_version WHERE component = 'core'").fetchone()[0] == len(MIGRATIONS) - 2
+    assert saved.execute("SELECT version FROM schema_version WHERE component = 'core'").fetchone()[0] == 6
     saved.close()
     out = io.StringIO()
     with redirect_stdout(out):
@@ -328,7 +328,7 @@ def test_recommendations_become_harness_proposals_in_a_store_at_the_previous_ver
     step7["recommendations"] = [{"target": "claude-md", "action": "Remove one hook.", "reason": "Duplicate."},
                                 {"target": "workflow", "action": "Review in the morning.", "reason": "Fewer redos."},
                                 {"target": "mcp-config", "action": "  ", "reason": "No action to keep."}]
-    path = _old_store([("local", step7), ("other", {**step7, "date": "2026-07-05"})], steps_left=1)
+    path = _old_store([("local", step7), ("other", {**step7, "date": "2026-07-05"})], version=7)
     out = io.StringIO()
     with redirect_stdout(out):
         store = SqliteStore(path, "local")
