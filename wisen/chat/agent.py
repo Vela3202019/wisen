@@ -61,7 +61,7 @@ Your goal every turn: a grounded, specific answer about their actual sessions, \
 reflections, and harness configs — never a generic one.
 
 Your tools reach the source of record:
-- list_past_reflections — one line per day, newest first: score, moods, aha, frictions, topics
+- list_past_reflections — one line per day, newest first: score, moods, aha, frictions, core questions, topics
 - search_past_reflections — the days and fields whose reflection text mentions something
 - read_past_reflection — named fields of one day's reflection (frictions, harness_proposals…)
 - search_chat_history — the raw transcripts across every coding agent
