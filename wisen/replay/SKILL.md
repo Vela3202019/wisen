@@ -56,7 +56,7 @@ List the runs of a case with `list_runs`. The list mixes both arms and does not 
 Call `write_report`. It writes `report.json` and a short `report.md` in the scratch folder. Code counts the grades and sets the verdict by this rule, so you never type a number:
 
 - per case: the cohort (targeted or clean), the behavior check, passes in arm A and arm B (for example 1 of 5 and 4 of 5), dropped runs;
-- the verdict: **better** if targeted cases pass more in arm B and clean cases do not pass less; **worse** if any clean case passes less; **no change**; or **could not test** with the reason;
+- the verdict: **better** if targeted cases pass more in arm B and clean cases do not pass less; **worse** if any clean case, or the targeted cases in total, pass less; **no change**; or **could not test** with the reason;
 - what you could not build or run, and why: this is your `notes`.
 
 Keep every sentence short. Report numbers, not opinions.
