@@ -73,7 +73,7 @@ TOOLS_PROMPT = """
 ## Your tools
 
 The sessions of the day are not in this conversation. Four tools read them.
-A fifth tool, list_merged_rules_to_watch, lists the merged rules to watch. Call it once, at the start.
+The tool list_merged_rules_to_watch lists the merged rules to watch. Call it once, at the start.
 
 When you have read what you need, reply with the DayObservation as one JSON object.
 """

@@ -181,3 +181,20 @@ def test_a_store_with_no_friction_to_convert_gets_no_backup():
     already = convert(_doc(DAY1, [{**friction().model_dump(), "friction_id": "x", "chain_id": "x"}]))
     assert already["frictions"][0]["chain_id"] == "x"                         # a friction that has an id is left alone
     print("✓ migration: nothing to convert, no backup; an existing id is never replaced")
+
+
+def test_a_measure_job_still_waiting_ends_as_skipped_in_the_migration():
+    path = Path(tempfile.mkdtemp()) / "wisen.db"
+    conn = sqlite3.connect(path)
+    migrate(conn, "core", MIGRATIONS[:10])
+    for rid, kind, state in (("1", "measure-proposal", "queued"), ("2", "measure-proposal", "waiting"),
+                             ("3", "measure-proposal", "succeeded"), ("4", "expire-proposal", "queued")):
+        conn.execute("INSERT INTO jobs (id, user_id, kind, args, state, attempts, max_attempts, request_id, created_at, updated_at) "
+                     "VALUES (?, 'local', ?, '{}', ?, 0, 3, ?, 'x', 'x')", (rid, kind, state, rid))
+    conn.commit()
+    conn.close()
+    SqliteStore(path, "local")
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT id, state FROM jobs ORDER BY id").fetchall() == [
+            ("1", "succeeded"), ("2", "succeeded"), ("3", "succeeded"), ("4", "queued")]
+    print("✓ migration: a waiting measure job ends as skipped; other jobs are untouched")

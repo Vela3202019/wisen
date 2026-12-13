@@ -137,6 +137,18 @@ def test_check_1_a_friction_of_the_chain_after_the_merge_means_the_rule_failed()
     print("✓ check 1: the days after the merge with a friction of the rule's chain, no other day, no other chain")
 
 
+def test_a_resolved_friction_did_not_come_back():
+    store = _store()
+    _add_rule(store)
+    _reflection(store, DAY2, CHAIN)
+    doc = run(store.get_reflection(DAY2))
+    doc["frictions"][0]["status"] = "resolved"                  # the problem is gone that day: the link is kept, not counted
+    run(store.upsert_reflection(doc))
+    assert _status(store).chain_days == []
+    assert "No friction of its chain has come back" in after_merge.card(_status(store))
+    print("✓ check 1: a resolved friction of the chain is not a friction that came back")
+
+
 def test_check_2_a_later_proposal_for_the_same_chain_means_the_loop_reacted():
     store = _store()
     _add_rule(store)
@@ -211,6 +223,18 @@ def test_alarm_when_corrections_clearly_rise_and_only_then():
     for d in range(14, 21):
         metrics(f"2026-12-{d:02d}", 3.0)
     assert _status(store).alarm is None
+    for d in range(14, 21):
+        metrics(f"2026-12-{d:02d}", 6.0)
+    old = _store()
+    _add_rule(old, merged_at="2026-10-01T12:00:00+00:00", created="2026-10-01T12:00:00+00:00")
+    with old.transaction() as conn:                                                  # a rule merged months ago: no alarm for it
+        for d in range(3, 10):
+            conn.execute("INSERT INTO daily_metrics (user_id, date, doc) VALUES ('local', ?, ?)",
+                         (f"2026-09-{d:02d}", json.dumps({"corrections_per_100_turns": 4.0})))
+        for d in range(14, 21):
+            conn.execute("INSERT INTO daily_metrics (user_id, date, doc) VALUES ('local', ?, ?)",
+                         (f"2026-12-{d:02d}", json.dumps({"corrections_per_100_turns": 6.0})))
+    assert _status(old).alarm is None
     print("✓ alarm: a clear rise of the 7-day median of corrections only; it is a line on the card, never a verdict")
 
 

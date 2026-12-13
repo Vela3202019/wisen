@@ -378,23 +378,6 @@ def test_log_records_sends_without_content():
     print("✓ egress: log records each send (hash, size, fields) without content")
 
 
-if __name__ == "__main__":
-    test_no_marker_leaves()
-    test_allow_listed_fields_round_trip()
-    test_allow_list_is_reflection_fields()
-    test_sensitive_values_never_leave()
-    test_redact_patterns()
-    test_off_schema_is_rejected()
-    test_text_is_capped()
-    test_every_text_field_has_a_max_length()
-    test_observation_and_usage_packets()
-    test_packet_id_is_stable_content_hash()
-    test_replay_verdict_leaves_as_counts()
-    test_rejected_doc_is_skipped_without_its_text()
-    test_log_records_sends_without_content()
-    print("\nall egress tests passed")
-
-
 def test_the_after_merge_card_leaves_as_code_made_text_and_nothing_else():
     """The card of a merged rule: counts and dates in a line of text. Redaction and the cap apply, and a field
     beyond the proposal id and the card is rejected."""
@@ -413,3 +396,22 @@ def test_the_after_merge_card_leaves_as_code_made_text_and_nothing_else():
     else:
         raise AssertionError("an off-schema field left the machine")
     print("✓ egress: the after-merge card is redacted, capped and has no other field")
+
+
+if __name__ == "__main__":
+    test_no_marker_leaves()
+    test_allow_listed_fields_round_trip()
+    test_allow_list_is_reflection_fields()
+    test_sensitive_values_never_leave()
+    test_redact_patterns()
+    test_off_schema_is_rejected()
+    test_text_is_capped()
+    test_every_text_field_has_a_max_length()
+    test_observation_and_usage_packets()
+    test_packet_id_is_stable_content_hash()
+    test_replay_verdict_leaves_as_counts()
+    test_the_after_merge_card_leaves_as_code_made_text_and_nothing_else()
+    test_rejected_doc_is_skipped_without_its_text()
+    test_log_records_sends_without_content()
+    print("\nall egress tests passed")
+

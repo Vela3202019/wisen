@@ -259,6 +259,11 @@ MIGRATIONS = [
     # 10: every stored friction gets an id and a chain of its own (plan step 13; the same conversion, its
     # third stage). The database is copied first, as migrations 7 and 8 do.
     lambda conn: convert_reflections(conn),
+    # 11: the two-week measure job is gone (plan step 13): a measure job still waiting ends as skipped.
+    """
+    UPDATE jobs SET state = 'succeeded', result = '{"skipped": "the measure job was removed"}'
+        WHERE kind = 'measure-proposal' AND state IN ('queued', 'waiting');
+    """,
 ]
 
 

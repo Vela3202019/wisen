@@ -374,7 +374,7 @@ footer{color:var(--muted);font-size:.84rem;border-top:1px solid var(--line);padd
   <p>In <b>full mode</b> the Observer gets the day's sessions in its context. A day can hold about 1 million tokens, which is too much for one call. A day over 150,000 tokens is split by whole session, observed in parts and merged. In <b>search mode</b> the sessions stay in memory. An agent explores them with four tools: <code>list_sessions</code>, <code>search_turns</code>, <code>read_session_turns</code> and <code>read_day_context</code>. A flag picks the mode. Both modes write the same <code>DayObservation</code>.</p>
   <p>wisen saves each day's observation in the local <code>observations</code> table, with the facts, the mode, the model and a hash of the prompt. The table exists so that calibration and replay can use the saved output. It never goes to the server by being saved.</p>
   <div class="notes"><div class="nt">Notes · Observer, two modes</div>
-    <b>Conclusion</b><span>Full mode (everything up front, in chunks over 150,000 tokens) and search mode (an agent with four tools). A flag picks one.</span>
+    <b>Conclusion</b><span>Full mode (everything up front, in chunks over 150,000 tokens) and search mode (an agent with five tools). A flag picks one.</span>
     <b>Reason</b><span>A heavy day does not fit one call. Search mode tests the idea of tools instead of context.</span>
     <b>Alternative</b><span>One mode only.</span>
     <b>Tradeoff</b><span>Two paths to maintain until the comparison picks one.</span>

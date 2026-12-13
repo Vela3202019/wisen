@@ -168,6 +168,11 @@ MIGRATIONS = [
     lambda conn: _convert_results(conn),
     # 6: every friction gets an id and a chain of its own, in the stored reflections and result packets.
     lambda conn: _convert_results(conn),
+    # 7: the two-week measure job is gone (plan step 13): a measure job still waiting ends as skipped.
+    """
+    UPDATE jobs SET state = 'succeeded', result = '{"skipped": "the measure job was removed"}'
+        WHERE kind IN ('measure', 'measure-proposal') AND state IN ('queued', 'waiting');
+    """,
 ]
 
 

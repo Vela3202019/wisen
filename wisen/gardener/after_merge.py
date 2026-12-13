@@ -41,6 +41,7 @@ from wisen.store import SqliteStore
 MERGED_STATES = ("merged", "measuring", "kept", "revert_proposed")
 ENOUGH = 5            # times a situation must come up before the card shows right and wrong
 ALARM_RISE = 0.25     # corrections per 100 turns up by more than this, medians of 7 days, is "clearly"
+ALARM_DAYS = 28       # the alarm is for a rule that merged this recently: later, other changes explain a trend
 RULE_CHARS = 600
 WHY_CHARS = 300
 
@@ -140,11 +141,12 @@ def checks_of(report: dict | None) -> dict[str, dict]:
 
 
 def chain_days(store: SqliteStore) -> dict[str, list[str]]:
-    """Every day that has a friction of each chain, oldest first (from the stored Reflections)."""
+    """Every day on which a friction of each chain happened, oldest first (from the stored Reflections). A
+    resolved friction did not happen that day, so it does not count."""
     days: dict[str, list[str]] = {}
     for row in _rows(store, "SELECT date, doc FROM reflections WHERE user_id = ? ORDER BY date"):
         for f in json.loads(row["doc"]).get("frictions") or []:
-            if f.get("chain_id"):
+            if f.get("chain_id") and f.get("status") != "resolved":
                 days.setdefault(f["chain_id"], []).append(row["date"])
     return days
 
@@ -156,14 +158,15 @@ def came_back(days: dict[str, list[str]], chain_id: str | None, merged_on: str) 
 
 def _alarm(store: SqliteStore, merged_on: str) -> str | None:
     """Corrections per 100 turns, the median of the last 7 days against the 7 days before the merge. Only when
-    the last 7 days all come after the merge. No alarm when a window has no data or the earlier median is 0."""
+    the last 7 days all come after the merge and end within ALARM_DAYS of it. No alarm when a window has no data
+    or the earlier median is 0."""
     docs = {r["date"]: json.loads(r["doc"]) for r in _rows(store, "SELECT date, doc FROM daily_metrics WHERE user_id = ?")}
     if not docs:
         return None
     last = date.fromisoformat(max(docs))
     first_after = last - timedelta(days=6)
     merged = date.fromisoformat(merged_on)
-    if first_after <= merged:
+    if first_after <= merged or (last - merged).days > ALARM_DAYS:
         return None
 
     def median(first: date, end: date) -> float | None:
@@ -186,8 +189,8 @@ def merged_proposals(store: SqliteStore) -> list:
         ORDER BY g.merged_at""", *MERGED_STATES)
 
 
-def status(store: SqliteStore, row) -> Status:
-    """The three checks for one row of `merged_proposals`."""
+def status(store: SqliteStore, row, days: dict[str, list[str]] | None = None) -> Status:
+    """The three checks for one row of `merged_proposals`. `days` is `chain_days(store)`, read once for many rows."""
     pid, merged_on = row["id"], merge_day(row["merged_at"])
     chain_id = json.loads(row["payload"]).get("chain_id")
     checks = checks_of(json.loads(row["report"]) if row["report"] else None)
@@ -203,7 +206,8 @@ def status(store: SqliteStore, row) -> Status:
     later = [r["id"] for r in _rows(
         store, "SELECT id, payload FROM proposals WHERE user_id = ? AND created_at > ? AND id != ?",
         row["merged_at"], pid) if chain_id and json.loads(r["payload"]).get("chain_id") == chain_id]
-    return Status(pid, merged_on, chain_id, bool(checks), came_back(chain_days(store), chain_id, merged_on),
+    return Status(pid, merged_on, chain_id, bool(checks),
+                  came_back(chain_days(store) if days is None else days, chain_id, merged_on),
                   later, right, wrong, _alarm(store, merged_on))
 
 
@@ -233,4 +237,5 @@ def card(st: Status) -> str:
 
 def cards(store: SqliteStore) -> dict[str, str]:
     """The card text of every merged rule, by proposal id."""
-    return {r["id"]: card(status(store, r)) for r in merged_proposals(store)}
+    days = chain_days(store)
+    return {r["id"]: card(status(store, r, days)) for r in merged_proposals(store)}
