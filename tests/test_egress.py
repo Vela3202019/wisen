@@ -65,13 +65,13 @@ def _reflection() -> dict:
         "alignment_score": 0.7,
         "alignment_label": "mild-friction",
         "harness_proposals": [
-            {"friction": "Two hooks", "needs_change": True, "reason": "It ran twice on three days.",
+            {"about": "Two hooks", "needs_change": True, "reason": "It ran twice on three days.",
              "target": "file", "target_file": "demo:CLAUDE.md", "scope_reason": "Every task here registers hooks.",
              "change": None, "evidence": [{"date": "2026-10-17", "quote": QUOTE}]},
-            {"friction": "Two hooks", "needs_change": True, "reason": "You start the agent before you read the log.",
+            {"about": "Two hooks", "needs_change": True, "reason": "You start the agent before you read the log.",
              "target": "owner", "target_file": None, "scope_reason": None, "change": "Read the hook log first.",
              "evidence": [{"date": "2026-10-16", "quote": QUOTE}]},
-            {"friction": "A slow build", "needs_change": False, "reason": "One-off.",
+            {"about": "A slow build", "needs_change": False, "reason": "One-off.",
              "target": None, "target_file": None, "scope_reason": None, "change": None, "evidence": []},
         ],
     }
@@ -158,6 +158,7 @@ def _sensitive_doc() -> dict:
     doc["core_questions"][0]["why_now"] = f"Mail {EMAIL} about {ABS_PATH}."
     doc["harness_proposals"][1]["change"] = "Edit /Users/alice/.claude/settings.json"
     doc["harness_proposals"][0]["evidence"][0]["quote"] = f"mail {EMAIL}"
+    doc["harness_proposals"][2]["about"] = f"you said: use {FAKE_KEY} and mail {EMAIL}"   # a key-moment quote
     return doc
 
 
@@ -171,6 +172,7 @@ def test_sensitive_values_never_leave():
     assert "<secret>" in data["frictions"][0]["quote"] and "<email>" in data["core_questions"][0]["why_now"]
     assert data["harness_proposals"][1]["change"] == "Edit ~/.claude/settings.json"
     assert "<email>" in data["harness_proposals"][0]["evidence"][0]["quote"]
+    assert "<secret>" in data["harness_proposals"][2]["about"] and "<email>" in data["harness_proposals"][2]["about"]
     print("✓ egress: fake API key, absolute paths and email are scrubbed")
 
 

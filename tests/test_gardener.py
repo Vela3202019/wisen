@@ -172,7 +172,7 @@ MOMENTS = [KeyMoment(session_source="claude-code", turn_id="t1", quote="which te
 def file_item(target: str, old: str, new: str, reason: str = "The friction shows on two days.",
               evidence: list[dict] = EVIDENCE) -> dict:
     """One `harness_proposals` item of target file, as the model writes it."""
-    return {"friction": "Test command guessed", "needs_change": True, "reason": reason, "target": "file",
+    return {"about": "Test command guessed", "needs_change": True, "reason": reason, "target": "file",
             "target_file": target, "scope_reason": "Every task here runs the tests.", "old_text": old,
             "new_text": new, "evidence": evidence}
 

@@ -264,6 +264,9 @@ MIGRATIONS = [
     UPDATE jobs SET state = 'succeeded', result = '{"skipped": "the measure job was removed"}'
         WHERE kind = 'measure-proposal' AND state IN ('queued', 'waiting');
     """,
+    # 12: the field `friction` of a harness proposal is now `about` (the same conversion, its fourth stage).
+    # The database is copied first, as migrations 7, 8 and 10 do.
+    lambda conn: convert_reflections(conn),
 ]
 
 

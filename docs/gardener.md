@@ -14,11 +14,14 @@ branches.
 
 ## What the Synthesizer writes
 
-`harness_proposals` in the reflection holds one item for each friction that
-recurs or hurts. Each item says whether a change would help, and why. "No
-change" is an answer: the reason is one of one-off, best handled case by case,
-already covered by a file, or a wisen bug. An item that wants a change has one
-of three targets:
+`harness_proposals` in the reflection holds one item for each friction of the
+day that is not resolved, and one for each key moment where you stated a rule
+or found a root cause. The field `about` names the friction title or the key
+moment quote. Each item says whether a change would help, and what the friction
+cost. A rule costs one line on every turn, so the Synthesizer proposes it when
+the friction cost more than that, or will cost it again. Code drops an item
+about nothing real, and counts a friction with no item in the trace. An item
+that wants a change has one of three targets:
 
 - **A harness file.** An exact edit to a `CLAUDE.md`, an `AGENTS.md` or a skill
   file, with the reason the scope of that file fits, and dated evidence.

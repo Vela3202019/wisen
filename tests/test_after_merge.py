@@ -335,7 +335,7 @@ def _nightly_run() -> None:
                     "recurring_days": []}
         harness = []
         if day == DAY1:
-            harness = [{"friction": "Test command guessed", "needs_change": True, "reason": "It blocked a day.",
+            harness = [{"about": "Test command guessed", "needs_change": True, "reason": "It blocked a day.",
                         "target": "file", "target_file": "demo:CLAUDE.md", "scope_reason": "Every task runs tests.",
                         "old_text": "# Demo\n", "new_text": "# Demo\n\nRun `make test`.\n",
                         "evidence": [{"date": DAY1, "quote": "which test command"}]}]

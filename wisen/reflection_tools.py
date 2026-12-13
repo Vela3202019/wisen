@@ -10,7 +10,7 @@ read and format it, no model is involved:
   list_past_reflections(before_date, limit)
       one line per past day, newest first: date, alignment score and label, the
       two mood labels, the aha title, the friction titles with their status and
-      friction_id, topics
+      friction_id, the core questions (cut to QUESTION_CHARS), topics
   search_past_reflections(text)
       one line per field that contains `text`, newest first, up to HIT_CAP:
       date, field path, a snippet around the match
@@ -33,6 +33,7 @@ from wisen.synthesis.schema import Reflection
 HIT_CAP = 20
 LIST_CAP = 60
 SNIPPET_CHARS = 200
+QUESTION_CHARS = 120
 # Every Reflection field but the date, which is the key. Fields an old document
 # still holds but the model dropped are not in it, so they cannot be read.
 READABLE_FIELDS = [name for name in Reflection.model_fields if name != "date"]
@@ -45,6 +46,11 @@ class ToolError(Exception):
 
 def _flat(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _cut(text: str, limit: int) -> str:
+    text = _flat(text)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _leaves(value, path: str):
@@ -62,9 +68,11 @@ def _leaves(value, path: str):
 def _day_line(d: dict) -> str:
     frictions = " / ".join(f"{f['title']} ({f['status']}, {f.get('friction_id')})"
                            for f in d.get("frictions") or []) or "none"
+    questions = " / ".join(_cut(q["question"], QUESTION_CHARS) for q in d.get("core_questions") or []) or "none"
     return (f"{d['date']} {d.get('alignment_score')} {d.get('alignment_label')} | "
             f"moods: you {(d.get('user_mood') or {}).get('label')}, agent {(d.get('agent_mood') or {}).get('label')} | "
             f"aha: {(d.get('aha') or {}).get('title', 'none')} | frictions: {frictions} | "
+            f"core questions: {questions} | "
             f"topics: {', '.join(n['topic'] for n in d.get('topics') or [])}")
 
 
@@ -164,7 +172,7 @@ def tool_specs(limited: bool) -> dict:
     return {
         "list_past_reflections": (
             ("One line per past day, newest first. Each line holds: date, alignment score and label, "
-             "the two mood labels, aha title, friction titles with status and friction_id, topics." + cap), {
+             "the two mood labels, aha title, friction titles with status and friction_id, core questions, topics." + cap), {
                 "type": "object", "properties": {
                     "before_date": {"type": "string", "description":
                                     "YYYY-MM-DD: only days strictly earlier" + ("" if limited else "; leave out for the latest days")},

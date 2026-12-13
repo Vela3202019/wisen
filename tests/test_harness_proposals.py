@@ -36,7 +36,12 @@ from wisen.store import SqliteStore
 from wisen.synthesis import agent, harness, history_tools, search_observer
 from wisen.synthesis import job as synthesis_job
 from wisen.synthesis.harness_tools import HarnessTools, tool_specs
-from wisen.synthesis.schema import DayObservation, KeyMoment, ReflectionDraft
+from wisen.synthesis.schema import (
+    DayObservation,
+    HarnessProposal,
+    KeyMoment,
+    ReflectionDraft,
+)
 
 search_observer.TRACE_DIR = Path(tempfile.mkdtemp())    # never the developer's ~/.wisen
 history_tools.TRACE_DIR = Path(tempfile.mkdtemp())
@@ -68,16 +73,21 @@ def past(day: str = BEFORE) -> dict:
 
 
 def item(**kw) -> dict:
-    base = {"friction": "Test command guessed", "needs_change": True, "reason": "It shows on two days.",
+    base = {"about": "Test command guessed", "needs_change": True, "reason": "It shows on two days.",
             "target": "file", "target_file": "demo:CLAUDE.md", "scope_reason": "Every task runs tests.",
             "old_text": "text of demo:CLAUDE.md\n", "new_text": "text of demo:CLAUDE.md\nRun `make test`.\n",
             "evidence": [{"date": DAY, "quote": "which test command"}]}
     return {**base, **kw}
 
 
-def checked(items: list[dict], files=None, store=None, moments=MOMENTS, chains=None) -> harness.Checked:
+def friction(title: str = "Test command guessed", status: str = "new") -> dict:
+    return {"kind": "unclear-prompt", "title": title, "detail": "d", "quote": "which test command", "evidence_turn_id": "t1",
+            "status": status, "recurring_days": []}
+
+
+def checked(items: list[dict], files=None, store=None, moments=MOMENTS, chains=None, frictions=None) -> harness.Checked:
     draft = ReflectionDraft.model_validate({
-        "date": DAY, "aha": None, "frictions": [], "core_questions": [], "user_mood": MOOD, "agent_mood": MOOD,
+        "date": DAY, "aha": None, "frictions": [friction()] if frictions is None else frictions, "core_questions": [], "user_mood": MOOD, "agent_mood": MOOD,
         "topics": [], "alignment_score": 0.5, "harness_proposals": items})
     return run(harness.check(draft, moments, store or _store(past()), files or snapshot("demo:CLAUDE.md"), DAY,
                              {} if chains is None else chains))
@@ -188,27 +198,28 @@ def test_each_kind_is_kept_or_dropped_by_its_own_checks():
     assert draft.target == "demo:CLAUDE.md" and "+Run `make test`." in draft.diff
     assert draft.evidence == [f"{DAY}: which test command"] and draft.rationale.endswith("Every task runs tests.")
     assert result.counts == {"considered": 4, "no_change": 1, "kept": {"file": 1, "owner": 1, "model": 1},
-                             "dropped": 0, "dropped_by_reason": {}, "file_items_without_chain": 1}
+                             "dropped": 0, "dropped_by_reason": {}, "file_items_without_chain": 1,
+                             "frictions_without_item": 0}
     print("✓ check: a file edit becomes a draft, owner and model items stay, a no is kept as an answer")
 
 
 def test_a_file_item_records_the_chain_of_the_friction_it_names():
     from wisen.gardener import loop
 
-    named = item(friction="  TEST command   guessed ")        # whitespace and case do not matter
-    other = item(friction="A friction nobody wrote", target_file="demo:AGENTS.md",
+    named = item(about="  TEST command   guessed ")        # whitespace and case do not matter
+    other = item(about="which test command", target_file="demo:AGENTS.md",
                  old_text="text of demo:AGENTS.md\n", new_text="text of demo:AGENTS.md\nName the test command.\n")
     owner = item(target="owner", target_file=None, scope_reason=None, old_text=None, new_text=None,
                  change="Give the test command in your first message.")
     files = snapshot("demo:CLAUDE.md", "demo:AGENTS.md")
     result = checked([named, other, owner], files=files, chains={"Test command guessed": "2026-12-07-f1"})
-    assert [d.chain_id for d in result.drafts] == ["2026-12-07-f1", None]       # no friction of that title: no chain
+    assert [d.chain_id for d in result.drafts] == ["2026-12-07-f1", None]       # about a key moment: no chain
     assert result.counts["file_items_without_chain"] == 1 and result.counts["kept"]["file"] == 2
     store = _store()
     ids = loop.record_proposals(store, Proposals(store), result.drafts, {}, DAY)
     payloads = [run(Proposals(store).get(i)).payload for i in ids]
     assert [p.get("chain_id") for p in payloads] == ["2026-12-07-f1", None]     # recorded when the proposal is made
-    print("✓ check: a file proposal records the chain of its friction; no model search, no chain for a title nobody wrote")
+    print("✓ check: a file proposal records the chain of its friction; no model search, no chain for a key moment")
 
 
 def test_the_reason_each_item_is_dropped_is_counted():
@@ -254,7 +265,7 @@ def test_the_evidence_pool_is_the_day_it_names():
     in_past = item(evidence=[{"date": BEFORE, "quote": "how do … tests?"}])
     assert len(checked([in_past], store=store).drafts) == 1                   # the stored Reflection of that day, … skips text
     draft_quote = ReflectionDraft.model_validate({
-        "date": DAY, "aha": None, "frictions": [], "core_questions": [], "user_mood": {**MOOD, "quote": "my own words"},
+        "date": DAY, "aha": None, "frictions": [friction()], "core_questions": [], "user_mood": {**MOOD, "quote": "my own words"},
         "agent_mood": MOOD, "topics": [], "alignment_score": 0.5,
         "harness_proposals": [item(evidence=[{"date": DAY, "quote": "my own words"}])]})
     result = run(harness.check(draft_quote, [], store, snapshot("demo:CLAUDE.md"), DAY, {}))
@@ -307,20 +318,74 @@ def test_a_server_draft_never_writes_a_placeholder():
     print("✓ check: a draft on the server's redacted text that would write a placeholder is dropped")
 
 
-def test_a_day_with_no_friction_worth_a_change_has_an_empty_list():
-    result = checked([])
+def test_a_day_with_no_friction_has_an_empty_list():
+    result = checked([], frictions=[])
     assert result.kept == [] and result.drafts == [] and result.counts["considered"] == 0
-    print("✓ check: an empty list is a valid answer")
+    assert result.counts["frictions_without_item"] == 0
+    print("✓ check: a day with no friction and no item is complete")
+
+
+# ── coverage and the source of an item ──
+
+def owner_item(about: str, **kw) -> dict:
+    return item(about=about, target="owner", target_file=None, scope_reason=None, old_text=None, new_text=None,
+                change="Give the test command in your first message.", **kw)
+
+
+def test_a_friction_with_no_item_is_counted_and_the_reflection_saves():
+    two = [friction(), friction("Merge gate blocks PRs"), friction("Old slow build", status="resolved")]
+    result = checked([owner_item("Test command guessed")], frictions=two)
+    assert len(result.kept) == 1 and result.counts["frictions_without_item"] == 1       # resolved needs no item
+    result = checked([owner_item("Test command guessed"), owner_item("merge gate  BLOCKS PRs")], frictions=two)
+    assert result.counts["frictions_without_item"] == 0 and len(result.kept) == 2       # whitespace and case do not matter
+    result = checked([], frictions=two)
+    assert result.counts["frictions_without_item"] == 2 and result.kept == []
+    print("✓ check: a friction with no item is counted, a resolved one is not asked for, nothing fails")
+
+
+def test_an_item_about_a_title_nobody_wrote_is_dropped_and_counted():
+    result = checked([owner_item("A friction nobody wrote"), item(about="Another", needs_change=False, reason="r",
+                                                                  target=None, evidence=[])])
+    assert result.kept == [] and result.counts["dropped_by_reason"] == {"about_not_found": 2}, result.counts
+    assert result.counts["frictions_without_item"] == 1          # the friction of the day got no item
+    print("✓ check: an item about a title that is no friction of the day is dropped, a no-change item too")
+
+
+def test_an_item_can_be_about_a_key_moment():
+    real = owner_item("which test command")                              # inside the quote of the key moment
+    cut = owner_item("which … again")                                    # … skips text, as in the evidence check
+    fake = owner_item("a rule the owner never said")
+    result = checked([owner_item("Test command guessed"), real, cut, fake])
+    assert [h.about for h in result.kept] == ["Test command guessed", "which test command", "which … again"]
+    assert result.counts["dropped_by_reason"] == {"about_not_found": 1}, result.counts
+    result = checked([item(about="which test command")], frictions=[])
+    (draft,) = result.drafts
+    assert draft.chain_id is None and result.counts["file_items_without_chain"] == 1   # a moment has no chain
+    print("✓ check: a key-moment source is kept for a real quote and dropped for a fake one")
+
+
+# ── the stored name of the field ──
+
+def test_a_stored_item_with_the_old_field_name_still_loads():
+    old = {"friction": "Test command guessed", "needs_change": False, "reason": "r"}
+    assert HarnessProposal.model_validate(old).about == "Test command guessed"
+    assert "friction" not in HarnessProposal.model_validate(old).model_dump()
+    from wisen.synthesis.legacy import convert
+    doc = {"date": DAY, "harness_proposals": [old, {"about": "x", "needs_change": False, "reason": "r"}]}
+    new = convert(doc)
+    assert [h["about"] for h in new["harness_proposals"]] == ["Test command guessed", "x"]
+    assert convert(new) is new                                          # converted once
+    print("✓ the old field name loads, and the stored document is converted to the new name")
 
 
 # ── yesterday ──
 
 def test_the_observer_sees_yesterdays_owner_and_model_changes_only():
     doc = {"date": BEFORE, "harness_proposals": [
-        {"friction": "x", "needs_change": True, "reason": "r", "target": "owner", "change": "Say the command first."},
-        {"friction": "x", "needs_change": True, "reason": "r", "target": "model", "change": "Use Opus for refactors."},
-        {"friction": "x", "needs_change": True, "reason": "r", "target": "file", "target_file": "demo:CLAUDE.md"},
-        {"friction": "y", "needs_change": False, "reason": "one-off"}]}
+        {"about": "x", "needs_change": True, "reason": "r", "target": "owner", "change": "Say the command first."},
+        {"about": "x", "needs_change": True, "reason": "r", "target": "model", "change": "Use Opus for refactors."},
+        {"about": "x", "needs_change": True, "reason": "r", "target": "file", "target_file": "demo:CLAUDE.md"},
+        {"about": "y", "needs_change": False, "reason": "one-off"}]}
     text = agent._format_yesterday(doc)
     assert "→ [owner] Say the command first." in text and "→ [model] Use Opus for refactors." in text
     assert "CLAUDE.md" not in text and "one-off" not in text and "Recommendations" not in text, text
@@ -350,13 +415,16 @@ def _fake_models(session: NormalizedSession, seen: list, fail_save_once: list) -
     async def synthesize(tools, context, model):
         seen.append(await tools.call("list_instruction_files_loaded", {}))
         seen.append(await tools.call("read_instruction_file", {"target": "demo:CLAUDE.md"}))
-        draft = {"date": DAY, "aha": None, "frictions": [], "core_questions": [], "user_mood": MOOD, "agent_mood": MOOD,
-                 "topics": [], "alignment_score": 0.5, "harness_proposals": [
-                     {"friction": "Test command guessed", "needs_change": True, "reason": "It blocked a day.",
+        frictions = [{"kind": "unclear-prompt", "title": title, "detail": "d", "quote": "which test command, again?",
+                      "evidence_turn_id": agent.turn_id(session, 0), "status": "new", "recurring_days": []}
+                     for title in ("Test command guessed", "Prompts are vague")]
+        draft = {"date": DAY, "aha": None, "frictions": frictions, "core_questions": [], "user_mood": MOOD,
+                 "agent_mood": MOOD, "topics": [], "alignment_score": 0.5, "harness_proposals": [
+                     {"about": "Test command guessed", "needs_change": True, "reason": "It blocked a day.",
                       "target": "file", "target_file": "demo:CLAUDE.md", "scope_reason": "Every task runs tests.",
                       "old_text": "# Demo\n", "new_text": "# Demo\n\nRun `make test`.\n",
                       "evidence": [{"date": DAY, "quote": "which test command"}]},
-                    {"friction": "Prompts are vague", "needs_change": True, "reason": "It shows on three days.",
+                    {"about": "Prompts are vague", "needs_change": True, "reason": "It shows on three days.",
                      "target": "owner", "change": "Give the command in the first message.",
                      "evidence": [{"date": DAY, "quote": "which test command"}]}]}
         return ReflectionDraft.model_validate(draft), {}

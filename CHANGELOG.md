@@ -61,6 +61,15 @@ All notable changes to wisen are recorded here. The format follows
 
 ### Changed
 
+- `list_past_reflections` also returns the core questions of each day (cut at
+  120 characters), for the Synthesizer and the chat agent.
+- A harness proposal can start from a key moment, not only a friction. The item
+  field `friction` is now `about`: a friction title or words from a key moment.
+  Every friction that is not resolved needs an item. Code drops an item about
+  nothing real, and counts a friction with no item in the trace and in the run
+  line. One cost rule replaces "prefer no change": a rule costs one line on
+  every turn, so propose it when the friction cost more, or will cost again.
+  A migration renames the field in stored Reflections, after a database backup.
 - The Synthesizer proposes the harness changes, and the Gardener agent is gone.
   `harness_proposals` replaces `recommendations`: one item for each friction
   that recurs or hurts, with a yes or no and a reason. A change targets a file

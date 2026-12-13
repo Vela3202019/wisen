@@ -159,7 +159,7 @@ A real reflection, abridged:
       "detail": "The agent handled it, but this is a load pattern worth examining.",
       "quote": "…", "evidence_turn_id": "7d30b9e1c5a2f846", "recurring_days": [] } ],
   "harness_proposals": [
-    { "friction": "150 rephrases across 213 turns", "needs_change": true,
+    { "about": "150 rephrases across 213 turns", "needs_change": true,
       "reason": "It cost a long session, and the prompts were vague.",
       "target": "owner",
       "change": "Give the goal and the test command in the first message of a session.",

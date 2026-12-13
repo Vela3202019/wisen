@@ -12,6 +12,7 @@ import claude_agent_sdk
 from claude_agent_sdk import ResultMessage
 
 from tests.test_claude_cli import _env, _no_config
+from wisen import reflection_tools
 from wisen.gardener.targets import SnapshotFiles
 from wisen.reflection_tools import HIT_CAP, READABLE_FIELDS
 from wisen.store import SqliteStore
@@ -43,7 +44,7 @@ def _doc(day: str, score=0.5, label="friction", topics=("hooks",), friction="age
         "frictions": [{"kind": "unclear-prompt", "title": "Test command guessed", "detail": friction,
                        "quote": QUOTE, "evidence_turn_id": "t1", "status": "new", "recurring_days": [],
                        "friction_id": f"{day}-f1", "chain_id": f"{day}-f1"}],
-        "harness_proposals": [{"friction": "Test command guessed", "needs_change": True, "reason": "asked twice",
+        "harness_proposals": [{"about": "Test command guessed", "needs_change": True, "reason": "asked twice",
                                "target": "owner", "change": "Name the test command.",
                                "evidence": [{"date": day, "quote": QUOTE}]}],
         "yesterday_changes": [],
@@ -72,9 +73,21 @@ def test_list_past_reflections_one_line_per_day_newest_first():
     out = run(t, "list_past_reflections", before_date=DATE, limit=2).splitlines()
     assert len(out) == 2 and out[0].startswith("2026-12-09 ") and out[1].startswith("2026-12-08 0.9 aligned")
     assert ("moods: you iterating, agent iterating | aha: Keep it short | "
-            "frictions: Test command guessed (new, 2026-12-08-f1) | ") in out[1] and out[1].endswith("topics: a, b")
+            "frictions: Test command guessed (new, 2026-12-08-f1) | "
+            f"core questions: {QUESTION['question']} | ") in out[1] and out[1].endswith("topics: a, b")
     assert run(t, "list_past_reflections", before_date="2026-12-08", limit=5).startswith("2026-12-07 ")
     print("✓ list_past_reflections: one line per day, newest first, before_date and limit respected")
+
+
+def test_list_past_reflections_cuts_a_long_question_and_says_none_for_a_day_without_one():
+    long = {**QUESTION, "question": "How can the team " + "keep one approach " * 20 + "?"}
+    t = _tools(_doc("2026-12-08", core_questions=[long, QUESTION]), _doc("2026-12-09", core_questions=[]))
+    newer, older = run(t, "list_past_reflections", before_date=DATE, limit=2).splitlines()
+    assert "core questions: none | " in newer
+    shown = older.split("core questions: ")[1].split(" | topics")[0].split(" / ")
+    assert len(shown) == 2 and shown[0].endswith("…") and len(shown[0]) == 120 and shown[1] == QUESTION["question"]
+    assert "core questions" in reflection_tools.tool_specs(True)["list_past_reflections"][0]
+    print("✓ list_past_reflections: each day's core questions, cut when long, none when the day has none")
 
 
 def test_only_days_before_the_day_are_visible():

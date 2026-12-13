@@ -173,6 +173,8 @@ MIGRATIONS = [
     UPDATE jobs SET state = 'succeeded', result = '{"skipped": "the measure job was removed"}'
         WHERE kind IN ('measure', 'measure-proposal') AND state IN ('queued', 'waiting');
     """,
+    # 8: the field `friction` of a harness proposal is now `about`, in the stored reflections and result packets.
+    lambda conn: _convert_results(conn),
 ]
 
 
