@@ -279,6 +279,25 @@ def test_observation_and_usage_packets():
     print("✓ egress: observation and usage packets pass the gate, scrubbed")
 
 
+def test_an_observation_with_watched_situations_leaves_without_them():
+    """The watched situations of merged rules stay on the laptop: they carry the owner's quote and an answer that
+    code compares with a locked pass answer. Only the card text made from them leaves."""
+    obs = DayObservation(
+        mood_signals_user="terse", mood_signals_agent="careful", topics_raw=["hooks"], key_moments=[], commit_drift="none",
+        friction_observed=[], yesterday_recs_followed=[], yesterday_recs_ignored=[], day_summary="s",
+        watched_situations=[{"watch_id": "a1b2c3d4-c1", "turn_id": "t1", "quote": "CANARY_WATCHED_QUOTE", "answer": "yes"}])
+    packet = observation_packet(obs, "2026-10-17", user="vela", device_id="dev1")
+    out = egress.check(packet).model_dump_json()
+    assert "watched" not in json.dumps(packet) and "CANARY_WATCHED_QUOTE" not in out and "a1b2c3d4-c1" not in out
+    try:
+        egress.check({**packet, "watched_situations": [{"watch_id": "a1b2c3d4-c1", "answer": "yes"}]})
+    except egress.EgressRejected:
+        pass
+    else:
+        raise AssertionError("a watched situation left the machine in an observation packet")
+    print("✓ egress: an observation's watched situations stay on the laptop")
+
+
 def test_packet_id_is_stable_content_hash():
     first, again = result_packet(_reflection()), result_packet(_reflection())
     assert len(first["packet_id"]) == 64 and first["packet_id"] == again["packet_id"]
@@ -408,6 +427,7 @@ if __name__ == "__main__":
     test_text_is_capped()
     test_every_text_field_has_a_max_length()
     test_observation_and_usage_packets()
+    test_an_observation_with_watched_situations_leaves_without_them()
     test_packet_id_is_stable_content_hash()
     test_replay_verdict_leaves_as_counts()
     test_the_after_merge_card_leaves_as_code_made_text_and_nothing_else()
