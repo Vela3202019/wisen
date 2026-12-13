@@ -146,7 +146,7 @@ footer{color:var(--muted);font-size:.84rem;border-top:1px solid var(--line);padd
 <header class="hero">
   <span class="eyebrow">Target architecture · built on main today · replay after approval planned</span>
   <h1>wisen</h1>
-  <p class="lede">A harness that learns from how I work with coding agents. Every night it reads the day's agent sessions and finds where the work was hard. By morning it proposes a small change to the instructions my agents read. I approve it from my phone, it lands as a git branch, and two weeks later wisen measures whether the change helped.</p>
+  <p class="lede">A harness that learns from how I work with coding agents. Every night it reads the day's agent sessions and finds where the work was hard. By morning it proposes a small change to the instructions my agents read. I approve it from my phone, it lands as a git branch, and two weeks later wisen measures whether the change helped. The plan replaces that with code checks (see After merge).</p>
   <div class="arc"><span>observe</span><i>→</i><span>reflect</span><i>→</i><span>propose</span><i>→</i><span>approve</span><i>→</i><span>apply</span><i>→</i><span>measure</span><i>↺</i></div>
 </header>
 
@@ -225,7 +225,7 @@ footer{color:var(--muted);font-size:.84rem;border-top:1px solid var(--line);padd
   <div class="sec-head"><span class="eyebrow">System design</span><h2>The core design in one graph</h2></div>
   <p>The graph follows the data: sources, the Observer, the Synthesizer, the readers, and the evaluation. Green boxes are built on main. Yellow boxes are in progress. Grey boxes are planned.</p>
   <figure class="sysimg">
-    <div class="scroll"><img src="assets/system-design.svg" width="4884" height="1624" alt="The core system design in five frames. Sources: eight sources with one shape per turn. Observer: facts in code, judgment in the model, in full mode or search mode, saved as a daily observation. Synthesizer: one agent with history tools and instruction file tools, writing the Reflection fields and the harness proposals. Downstream: dashboard, chat and voice, then approval, branch, replay and the field check. Evaluation: the two Observer modes compared, and an outcome test on a real past failure."></div>
+    <div class="scroll"><img src="assets/system-design.svg" width="4884" height="1624" alt="The core system design in five frames. Sources: eight sources with one shape per turn. Observer: facts in code, judgment in the model, in full mode or search mode, saved as a daily observation. Synthesizer: one agent with history tools and instruction file tools, writing the Reflection fields and the harness proposals. Downstream: dashboard, chat and voice, then approval, branch, replay and, last, the planned code check: did it fix it. Evaluation: the two Observer modes compared, and an outcome test on a real past failure."></div>
     <figcaption>The graph is wide. On a small screen, scroll sideways or open <a href="assets/system-design.svg">the image</a> on its own. Legend: green is on main, yellow is in progress, grey is planned.</figcaption>
   </figure>
 </section>
@@ -549,10 +549,10 @@ clean_rate(config)  = same, over the clean set</div><p>Shown on the proposal, fo
   </div>
   <div class="rule">
     <div class="r1"><b>Before: accept rule, shown</b><span>Each proposal shows whether it meets the rule (replay rate up, clean rate not down): yes, no, or not enough cases to tell. I still decide.</span></div>
-    <div class="r2"><b>After: field check</b><span>2 weeks after merge, before vs after: <b>helped</b> if corrections per 100 turns fall more than 5% and tokens per problem rise no more than 5%; <b>worse</b> if corrections rise more than 5% or tokens rise more than 10%; otherwise no change.</span></div>
+    <div class="r2"><b>After, built today: field check</b><span>2 weeks after merge, before vs after: <b>helped</b> if corrections per 100 turns fall more than 5% and tokens per problem rise no more than 5%; <b>worse</b> if corrections rise more than 5% or tokens rise more than 10%; otherwise no change. <b>Planned:</b> three code checks replace this verdict, and these metrics stay only as an alarm (see After merge, below).</span></div>
     <div class="r3"><b>Record</b><span>Kept or revert proposed, with the reason. Rejection notes and results feed the next Synthesizer run.</span></div>
   </div>
-  <p class="note">Why both: daily field metrics are noisy because the work changes (a refactor day has more friction than a docs day). Replay holds the moments fixed and changes only the config, so it is the causal evidence; the field check confirms it held in real life.</p>
+  <p class="note">Why both: daily field metrics are noisy because the work changes (a refactor day has more friction than a docs day). Replay holds the moments fixed and changes only the config, so it is the causal evidence; the field check confirms it held in real life. This pair is the built design. The plan keeps the replay before merge and replaces the field check, as the last part of this section describes.</p>
   <div class="plate">
     <svg class="chart" viewBox="0 0 760 270" role="img" aria-label="Illustrative chart: corrections per 100 turns falling across four merged config changes">
       <text class="ttl" x="20" y="22">Climbing the hill: corrections per 100 user turns</text>
@@ -578,6 +578,23 @@ clean_rate(config)  = same, over the clean set</div><p>Shown on the proposal, fo
     <b>Tradeoff</b><span>One failure is a small sample. The frozen environment takes work to build.</span>
     <b>Verification</b><span>The reward is fixed before any run. A judge model answers yes or no per line, with no score. Each version runs several times.</span>
     <b>Risk</b><span>The design overfits to one failure. Later files can leak into the frozen environment. The judge can be wrong, so check a sample of its answers by hand.</span>
+  </div>
+  <h3>After merge: deterministic checks <span class="planned">Planned · not built</span></h3>
+  <p>None of this is built. The plan removes every model job after a merge. The weekly replay of merged rules goes away. The two-week field comparison stops being the verdict. Code checks data that the nightly run already writes. Each proposal comes from one friction, so code records that friction's chain when it creates the proposal.</p>
+  <p>The nightly run writes two things. The Synthesizer gives each friction an id, and says whether it continues an earlier friction or is new. Code checks that the earlier id exists and that the quote is real. The Observer gets a list of merged rules to watch, each with the yes/no behavior check from the replay. When the situation comes up in a session, it records pass or fail with the turn id, and code checks the evidence.</p>
+  <ol>
+    <li><b>Did it come back?</b> A friction in the rule's chain shows up after the merge. Then the rule failed at least once.</li>
+    <li><b>Was the rule strengthened?</b> A later proposal sharpens or replaces the rule. Then the loop reacted.</li>
+    <li><b>Watched situations.</b> Code counts pass and fail since the merge. No linked friction and no watched situation means "not enough data", not "fixed".</li>
+  </ol>
+  <p>The card shows "came up N times since the merge: right A, wrong B". It shows "not enough data yet" until the situation has come up 5 times. There is no fixed 2 weeks. If a rule fails, the Synthesizer sees "came back after rule X" in <code>list_past_file_proposals</code>, and sharpens rule X instead of adding a second rule. Nothing reverts by itself. The old two-week metrics stay only as an alarm if corrections clearly rise.</p>
+  <div class="notes"><div class="nt">Notes · after merge: deterministic checks (planned)</div>
+    <b>Conclusion</b><span>After a rule merges, wisen runs no new model job. Code checks data the nightly run already writes: did a friction in the rule's chain come back, was the rule strengthened, and how often did the watched situation pass or fail.</span>
+    <b>Reason</b><span>For one person, before/after metrics are too noisy, and many changes land at once. A replay every week costs model runs for little signal.</span>
+    <b>Alternative</b><span>The two-week metrics comparison, or a weekly replay of every merged rule.</span>
+    <b>Tradeoff</b><span>The checks rely on two model-made links (friction chains, watched situations), made during the nightly run.</span>
+    <b>Verification</b><span>Hand-label a sample of links and watched situations.</span>
+    <b>Risk</b><span>A wrong link makes a fixed rule look failed, or the opposite. A missed situation reads as "not enough data".</span>
   </div>
 </section>
 
@@ -777,7 +794,7 @@ stateDiagram-v2
       <li>History through tools: the Synthesizer reads past Reflections when it needs them</li>
       <li>One agent that proposes edits to its operator's agent instructions, behind a human gate</li>
       <li>Correction moments mined from my own transcripts as an eval set</li>
-      <li>Counterfactual replay of every proposal (before approval today, after approval planned)</li>
+      <li>Counterfactual replay of every proposal (before approval today, after approval planned); after merge, code checks only (planned)</li>
       <li>Measuring the judge: alignment score against counted corrections</li>
       <li>Grep-first search: no vector index, so no second copy of the transcripts; search re-reads the originals at question time</li>
     </ul></div>
