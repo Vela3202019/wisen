@@ -119,9 +119,9 @@ A link across days is the most valuable thing that you can find.
 Three tools read the instruction files and the file proposals of the past. Use them before you write an item for a file.
 
 Write one item of harness_proposals for each friction of the day. A resolved friction needs no item.
-Then read each key moment. Ask: did the owner state a rule, or find a root cause, that an instruction file can hold?
+Write one item for each core question of the day too. Then read each key moment. Ask: did the owner state a rule, or find a root cause, that an instruction file can hold?
 If the answer is yes, write an item about that key moment. If the answer is no, write no item.
-Code checks that every friction has an item.
+Code checks that every friction and every core question has an item.
 
 A rule costs one line on every turn. Propose it when the friction cost the owner more than that, or will cost it again.
 Otherwise set needs_change to false. Say the cost.

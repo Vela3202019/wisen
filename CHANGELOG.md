@@ -63,6 +63,9 @@ All notable changes to wisen are recorded here. The format follows
 
 - `list_past_reflections` also returns the core questions of each day (cut at
   120 characters), for the Synthesizer and the chat agent.
+- A harness proposal can also start from a core question of the day: `about` may
+  be the text of one, and every core question needs an item like a friction.
+  Code counts a core question with no item in the trace and in the run line.
 - A harness proposal can start from a key moment, not only a friction. The item
   field `friction` is now `about`: a friction title or words from a key moment.
   Every friction that is not resolved needs an item. Code drops an item about

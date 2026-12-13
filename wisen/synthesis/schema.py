@@ -142,12 +142,12 @@ class ProposalEvidence(BaseModel):
 
 
 class HarnessProposal(BaseModel):
-    """The answer of the Synthesizer about one friction or one key moment. Code checks the item
+    """The answer of the Synthesizer about one friction, one core question or one key moment. Code checks the item
     (wisen/synthesis/harness.py). It drops an item that fails and counts it in the trace.
     A Reflection stored before the rename names this field `friction`."""
     about: str = Field(validation_alias=AliasChoices("about", "friction"), description=(
-        "What this item is about: the title of a friction of the day, or words copied from a key moment "
-        "of the day. Use … to skip text."))
+        "What this item is about. Copy the title of a friction, the text of a core question, "
+        "or words from a key moment of the day. Use … to skip text."))
     needs_change: bool = Field(description=(
         "True when a change can prevent this from costing the owner again. False when no change can."))
     reason: str = Field(description=(
@@ -262,8 +262,8 @@ class ReflectionDraft(BaseModel):
     topics: list[Topic] = Field(description="The topics of the day. Start from topics_raw. There is no limit on the count.")
     alignment_score: float = Field(ge=0.0, le=1.0, description=_score_description())
     harness_proposals: list[HarnessProposal] = Field(description=(
-        "One item for each friction of the day that is not resolved. Add one item for each key moment "
-        "that holds a rule or a root cause. Put the item with the best change first: it is the experiment for today."))
+        "One item for each friction of the day that is not resolved, and one for each core question. "
+        "Add one item for each key moment that holds a rule or a root cause. Put the item with the best change first: it is the experiment for today."))
 
 
 class Reflection(ReflectionDraft):

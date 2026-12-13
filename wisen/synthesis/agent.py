@@ -521,7 +521,7 @@ async def reflect(
           f"{evidence_counts['core_questions_dropped']} core questions, removed the evidence of "
           f"{len(evidence_counts['evidence_removed'])} fields; harness proposals: {h['considered']} considered, "
           f"{h['no_change']} no change, kept {h['kept']}, dropped {h['dropped']}, "
-          f"{h['frictions_without_item']} frictions with no item; "
+          f"{h['frictions_without_item']} frictions and {h['core_questions_without_item']} core questions with no item; "
           f"friction links kept {chain_counts['links_kept']}, removed {chain_counts['links_removed']}; trace {path}")
     return Synthesis(reflection=reflection, drafts=checked.drafts)
 

@@ -85,9 +85,10 @@ def friction(title: str = "Test command guessed", status: str = "new") -> dict:
             "status": status, "recurring_days": []}
 
 
-def checked(items: list[dict], files=None, store=None, moments=MOMENTS, chains=None, frictions=None) -> harness.Checked:
+def checked(items: list[dict], files=None, store=None, moments=MOMENTS, chains=None, frictions=None,
+            questions=None) -> harness.Checked:
     draft = ReflectionDraft.model_validate({
-        "date": DAY, "aha": None, "frictions": [friction()] if frictions is None else frictions, "core_questions": [], "user_mood": MOOD, "agent_mood": MOOD,
+        "date": DAY, "aha": None, "frictions": [friction()] if frictions is None else frictions, "core_questions": questions or [], "user_mood": MOOD, "agent_mood": MOOD,
         "topics": [], "alignment_score": 0.5, "harness_proposals": items})
     return run(harness.check(draft, moments, store or _store(past()), files or snapshot("demo:CLAUDE.md"), DAY,
                              {} if chains is None else chains))
@@ -199,7 +200,7 @@ def test_each_kind_is_kept_or_dropped_by_its_own_checks():
     assert draft.evidence == [f"{DAY}: which test command"] and draft.rationale.endswith("Every task runs tests.")
     assert result.counts == {"considered": 4, "no_change": 1, "kept": {"file": 1, "owner": 1, "model": 1},
                              "dropped": 0, "dropped_by_reason": {}, "file_items_without_chain": 1,
-                             "frictions_without_item": 0}
+                             "frictions_without_item": 0, "core_questions_without_item": 0}
     print("✓ check: a file edit becomes a draft, owner and model items stay, a no is kept as an answer")
 
 
@@ -362,6 +363,42 @@ def test_an_item_can_be_about_a_key_moment():
     (draft,) = result.drafts
     assert draft.chain_id is None and result.counts["file_items_without_chain"] == 1   # a moment has no chain
     print("✓ check: a key-moment source is kept for a real quote and dropped for a fake one")
+
+
+def core_question(text: str = "Why does the build need two commands?") -> dict:
+    return {"question": text, "why_now": "It came up again.", "first_seen": DAY, "status": "new",
+            "quote": "which test command", "evidence_turn_id": "t1"}
+
+
+def test_an_item_can_be_about_a_core_question():
+    asked = [core_question(), core_question("Who owns the release gate?")]
+    real = owner_item("why does the build  NEED two commands?")      # whitespace and case do not matter
+    fake = owner_item("Why does the build need three commands?")
+    result = checked([owner_item("Test command guessed"), real, fake], questions=asked)
+    assert [h.about for h in result.kept] == ["Test command guessed", "why does the build  NEED two commands?"]
+    assert result.counts["dropped_by_reason"] == {"about_not_found": 1}, result.counts
+    assert result.counts["core_questions_without_item"] == 1          # "Who owns the release gate?" got no item
+    result = checked([item(about="Why does the build need two commands?")], questions=asked, frictions=[])
+    (draft,) = result.drafts
+    assert draft.chain_id is None and result.counts["file_items_without_chain"] == 1   # a question has no chain
+    print("✓ check: a core-question source is kept for a real question and dropped for a fake one")
+
+
+def test_a_core_question_with_no_item_is_counted_and_the_reflection_saves():
+    asked = [core_question(), core_question("Who owns the release gate?")]
+    result = checked([owner_item("Test command guessed")], questions=asked)
+    assert len(result.kept) == 1 and result.counts["core_questions_without_item"] == 2
+    assert result.counts["frictions_without_item"] == 0
+    result = checked([owner_item("Test command guessed"), item(about="Who owns the release gate?", needs_change=False,
+                                                              reason="No cost.", target=None, evidence=[])], questions=asked)
+    assert result.counts["core_questions_without_item"] == 1 and len(result.kept) == 2   # a "no" answers it
+    bad_shape = item(about="Who owns the release gate?", target="owner", change=None)       # a later check drops it
+    result = checked([bad_shape], questions=asked[1:], frictions=[])
+    assert result.kept == [] and result.counts["dropped_by_reason"] == {"bad_shape": 1}
+    assert result.counts["core_questions_without_item"] == 0          # it still answered the question
+    result = checked([], questions=None)
+    assert result.counts["core_questions_without_item"] == 0
+    print("✓ check: a core question with no item is counted, a no-change item answers it, nothing fails")
 
 
 # ── the stored name of the field ──
