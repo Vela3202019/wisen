@@ -49,7 +49,8 @@ load_dotenv()
 # ── Formatters ────────────────────────────────────────────────────────────────
 
 def turn_id(session: NormalizedSession, index: int) -> str:
-    return sha256(f"{session.source}:{session.session_id}:{index}".encode()).hexdigest()[:16]
+    """The id of turn `index` of `session.turns`. A session cut to one day counts from where the cut starts, so a turn keeps its id."""
+    return sha256(f"{session.source}:{session.session_id}:{session.turn_offset + index}".encode()).hexdigest()[:16]
 
 
 TYPED_CAP = 4000
@@ -173,10 +174,6 @@ def _format_yesterday(doc: dict | None) -> str:
 
 # ── Context builders ──────────────────────────────────────────────────────────
 
-def _day_sessions(result: IngestResult, date: str) -> list[NormalizedSession]:
-    return [s for s in result.sessions if s.source != "git" and s.date == date]
-
-
 def _build_observer_context(
     result: IngestResult,
     date: str,
@@ -191,14 +188,14 @@ def _build_observer_context(
     sections = [part_header] if part_header else []
 
     if chat_texts is None:
-        chat_texts = [_format_session(s) for s in _day_sessions(result, date)]
+        chat_texts = [_format_session(s) for s in result.day_sessions(date)]
     if chat_texts:
         sections.append("## Chat Sessions\n\n" + "\n\n---\n\n".join(chat_texts))
 
     if block := facts.session_block(result, date):
         sections.append(block)
 
-    git_sessions = [s for s in result.sessions if s.source == "git" and s.date == date]
+    git_sessions = result.day_commits(date)
     if git_sessions:
         text = "\n\n".join(_format_session(s) for s in git_sessions)
         sections.append(f"## Git Commits\n\n{text}")
@@ -285,8 +282,8 @@ def plan_observer(result: IngestResult, date: str, yesterday_doc: dict | None) -
     per chunk; the shared context (configs, yesterday, git commits) is in every chunk."""
     fixed = (len(OBSERVER_PROMPT) + len(json.dumps(DayObservation.model_json_schema()))
              + len(_observer_prompt(date, _build_observer_context(result, date, yesterday_doc, chat_texts=[]))))
-    sessions = sorted(_day_sessions(result, date), key=lambda s: s.started_at.astimezone(UTC))
-    whole = [_format_session(s) for s in _day_sessions(result, date)]
+    sessions = sorted(result.day_sessions(date), key=lambda s: s.started_at.astimezone(UTC))
+    whole = [_format_session(s) for s in result.day_sessions(date)]
     total = fixed + sum(len(t) for t in whole) + len(_SEPARATOR) * len(whole)
     if total <= OBSERVER_BUDGET_CHARS:
         return ObserverPlan([_observer_prompt(date, _build_observer_context(result, date, yesterday_doc))], 0, total)

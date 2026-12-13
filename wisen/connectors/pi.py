@@ -117,14 +117,12 @@ def _from_official_export(data: list) -> list[NormalizedSession]:
         if not turns:
             continue
         turns.sort(key=lambda t: t.timestamp)
-        date = turns[0].timestamp.date().isoformat()
         conv_id = conv.get("id") or f"{hash(turns[0].content) & 0xFFFFFF:06x}"
         sessions.append(NormalizedSession(
             session_id=f"pi:{conv_id}",
             source="pi",
             project_path="",
             project_name=conv.get("title", "Pi conversation"),
-            date=date,
             started_at=turns[0].timestamp,
             ended_at=turns[-1].timestamp,
             turns=turns,
@@ -151,13 +149,11 @@ def _from_simple_json(data: dict, filename: str) -> NormalizedSession | None:
     if not turns:
         return None
     turns.sort(key=lambda t: t.timestamp)
-    date = turns[0].timestamp.date().isoformat()
     return NormalizedSession(
         session_id=f"pi:{Path(filename).stem}",
         source="pi",
         project_path="",
         project_name=Path(filename).stem,
-        date=date,
         started_at=turns[0].timestamp,
         ended_at=turns[-1].timestamp,
         turns=turns,
@@ -205,13 +201,11 @@ def _from_plain_text(text: str, filename: str) -> NormalizedSession | None:
 
     if not turns:
         return None
-    date = turns[0].timestamp.date().isoformat()
     return NormalizedSession(
         session_id=f"pi:{Path(filename).stem}",
         source="pi",
         project_path="",
         project_name=Path(filename).stem,
-        date=date,
         started_at=turns[0].timestamp,
         ended_at=turns[-1].timestamp,
         turns=turns,
@@ -324,7 +318,6 @@ def _parse_session_file(path: Path, project_dir: Path) -> NormalizedSession | No
         source="pi",
         project_path=cwd,
         project_name=repo_name(cwd),
-        date=turns[0].timestamp.date().isoformat(),
         started_at=turns[0].timestamp,
         ended_at=turns[-1].timestamp,
         turns=turns,
@@ -341,7 +334,7 @@ async def _ingest_sessions(date: str | None) -> AsyncIterator[NormalizedSession]
             continue
         for jsonl_file in project_dir.glob("*.jsonl"):
             session = _parse_session_file(jsonl_file, project_dir)
-            if session and (not date or session.date == date):
+            if session and (not date or date in session.days()):
                 yield session
 
 
@@ -384,7 +377,7 @@ async def _ingest_exports(
                 continue
 
         for session in sessions:
-            if date and session.date != date:
+            if date and date not in session.days():
                 continue
             yield session
 

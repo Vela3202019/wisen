@@ -1,4 +1,5 @@
 import re
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Literal
 
@@ -24,17 +25,50 @@ class SessionMetadata(BaseModel):
     session_length_minutes: float
 
 
+def local_day(ts: datetime) -> str:
+    """The day (YYYY-MM-DD) a moment falls on in the machine's local time zone. A time
+    without a zone is taken as local time already. This is the only place a day is decided."""
+    return ts.astimezone().date().isoformat()
+
+
 class NormalizedSession(BaseModel):
     session_id: str
     source: Literal["claude-code", "cursor", "opencode", "codex", "gemini-cli", "pi", "export", "git"]
     project_path: str
     project_name: str
-    date: str                 # YYYY-MM-DD
     started_at: datetime
     ended_at: datetime
     turns: list[Turn]         # held in memory for synthesis; NOT persisted to the store
     metadata: SessionMetadata
     raw_source_path: str      # local path — synthesis agent re-reads this for content
+    turn_offset: int = 0      # where turns[0] sits in the whole session: nonzero only for a one-day cut (`on_day`)
+
+    @property
+    def date(self) -> str:
+        """The local day of the first turn. A label only: use `days()` or `on_day()` to ask which turns belong to a day."""
+        return local_day(self.started_at)
+
+    def days(self) -> list[str]:
+        """Every local day with at least one turn, in order."""
+        return list(dict.fromkeys(local_day(t.timestamp) for t in self.turns))
+
+    def on_day(self, day: str) -> "NormalizedSession | None":
+        """The session cut to the turns that happened on `day` (local time), or None if none did.
+        A cut keeps the session id and the turn ids (`turn_offset`); its times, length and counts are
+        those of that day's turns. A session that sits within one day is returned as it is."""
+        inside = [i for i, t in enumerate(self.turns) if local_day(t.timestamp) == day]
+        if not inside:
+            return None
+        if len(inside) == len(self.turns):
+            return self
+        turns = self.turns[inside[0]:inside[-1] + 1]
+        return self.model_copy(update={
+            "turns": turns,
+            "turn_offset": self.turn_offset + inside[0],
+            "started_at": turns[0].timestamp,
+            "ended_at": turns[-1].timestamp,
+            "metadata": compute_metadata(turns),
+        })
 
     def models(self) -> list[str]:
         """The models the session used, in the order they first appear. Empty when the agent's files do not name one."""
@@ -136,3 +170,8 @@ def truncate_content(content: str, max_chars: int = 2000) -> str:
     if len(content) <= max_chars:
         return content
     return content[:max_chars] + f"… [truncated {len(content) - max_chars} chars]"
+
+
+def sessions_on_day(sessions: Iterable[NormalizedSession], day: str) -> list[NormalizedSession]:
+    """Each session that has turns on `day` (local time), cut to those turns."""
+    return [cut for s in sessions if (cut := s.on_day(day))]

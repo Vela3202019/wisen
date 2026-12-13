@@ -117,8 +117,7 @@ def hhmm(ts) -> str:
 
 def day_sessions(result: IngestResult, date: str) -> dict[str, NormalizedSession]:
     """The day's agent sessions by id (s1, s2, ...), in start order. Git commits are not sessions."""
-    found = sorted((s for s in result.sessions if s.source != "git" and s.date == date),
-                   key=lambda s: s.started_at.timestamp())
+    found = sorted(result.day_sessions(date), key=lambda s: s.started_at.timestamp())
     return {f"s{n}": s for n, s in enumerate(found, 1)}
 
 
@@ -241,14 +240,13 @@ def repo_facts(result: IngestResult, date: str) -> list[RepoFacts]:
     "Changed N file(s)" line), and how many sessions ran in it that day."""
     commits: Counter[str] = Counter()
     files: Counter[str] = Counter()
-    for s in result.sessions:
-        if s.source == "git" and s.date == date:
-            repo = s.project_name.removesuffix(" (git)")
-            for t in s.turns:
-                if t.role == "user":
-                    commits[repo] += 1
-                elif m := _FILES_RE.match(t.content):
-                    files[repo] += int(m.group(1))
+    for s in result.day_commits(date):
+        repo = s.project_name.removesuffix(" (git)")
+        for t in s.turns:
+            if t.role == "user":
+                commits[repo] += 1
+            elif m := _FILES_RE.match(t.content):
+                files[repo] += int(m.group(1))
     sessions = Counter(s.project_name for s in day_sessions(result, date).values())
     return [RepoFacts(repo=r, sessions=sessions[r], commits=commits[r], files_changed=files[r])
             for r in sorted({*commits, *sessions})]

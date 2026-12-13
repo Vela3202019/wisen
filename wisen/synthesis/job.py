@@ -121,7 +121,7 @@ async def skip_reason(date: str, force: bool = False) -> str | None:
     day's last session ended. An explicit request (`force`) overrides both."""
     if force:
         return None
-    sessions = [s for s in (await ingest_sessions(date)).sessions if s.date == date]
+    sessions = (await ingest_sessions(date)).day_sessions(date)
     if not sessions:
         return "no new sessions"
     existing = await get_store().get_reflection(date)

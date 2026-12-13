@@ -47,6 +47,7 @@ from wisen.ingestion.normalizer import (
     NormalizedSession,
     Turn,
     compute_metadata,
+    local_day,
 )
 
 _API = "https://api.github.com"
@@ -158,7 +159,7 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
             # Use local commit timestamp so date grouping matches git log
             ts_raw = commit_data.get("author", {}).get("date", "")
             ts = _parse_ts(ts_raw)
-            local_date = ts.date().isoformat()
+            local_date = local_day(ts)
 
             if date and local_date != date:
                 continue
@@ -194,7 +195,6 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
             source="git",
             project_path=f"https://github.com/{repo_full_name}",
             project_name=f"{repo_short} (git)",
-            date=local_date,
             started_at=turns[0].timestamp,
             ended_at=turns[-1].timestamp,
             turns=turns,

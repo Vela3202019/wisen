@@ -100,7 +100,7 @@ class SearchTools:
         self.result = result
         self.ids = facts.day_sessions(result, date)
         self.sessions = list(self.ids.values())
-        self.commits = [s for s in result.sessions if s.source == "git" and s.date == date]
+        self.commits = result.day_commits(date)
         self.seen: set[str] = set()       # turn ids returned by search_turns or read_session_turns
         self.opened: set[str] = set()     # sessions read with read_session_turns
         self.hit_sessions: set[str] = set()

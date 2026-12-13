@@ -58,6 +58,7 @@ from wisen.ingestion.normalizer import (
     Turn,
     compute_metadata,
     fold_tool_calls,
+    local_day,
     skill_call_name,
     tool_call_turn,
 )
@@ -267,8 +268,7 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
                 )
                 project_name = repo_name(project_path)
 
-                session_date = turns[0].timestamp.date().isoformat()
-                if date and session_date != date:
+                if date and date not in {local_day(t.timestamp) for t in turns}:
                     continue
 
                 metadata = compute_metadata(turns)
@@ -277,7 +277,6 @@ async def ingest(date: str | None = None) -> AsyncIterator[NormalizedSession]:
                     source="claude-code",
                     project_path=project_path,
                     project_name=project_name,
-                    date=session_date,
                     started_at=turns[0].timestamp,
                     ended_at=turns[-1].timestamp,
                     turns=turns,

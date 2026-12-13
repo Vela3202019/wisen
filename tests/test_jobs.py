@@ -82,7 +82,7 @@ REFLECTION = Reflection(
 def _session(date: str, ended_at: datetime, source: str = "claude-code") -> NormalizedSession:
     turn = Turn(role="user", content="hi", timestamp=ended_at)
     return NormalizedSession(session_id=f"{source}:{date}", source=source, project_path="/p", project_name="p",
-                             date=date, started_at=ended_at, ended_at=ended_at, turns=[turn],
+                             started_at=ended_at, ended_at=ended_at, turns=[turn],
                              metadata=SessionMetadata(total_turns=1, user_turns=1, assistant_turns=0,
                                                       session_length_minutes=0), raw_source_path="x")
 
@@ -226,8 +226,12 @@ async def check_skip_rules(tmp: str):
     sessions.append(_session(DATE, (T0 - timedelta(hours=19)).replace(tzinfo=None)))
     assert await synthesis_job.synthesize_day(DATE) == synthesis_job.Skipped(
         DATE, f"already synthesized at {made}, no session since")
-    # A session that ended after the reflection was made is new: the day runs again.
-    sessions.append(_session(DATE, datetime.now(UTC) + timedelta(hours=1)))
+    # A session that ended after the reflection was made is new: the day runs again. A session
+    # counts on the day its turns happened, so the reflection is dated back to earlier that day.
+    with sqlite3.connect(store.path) as conn:
+        conn.execute("UPDATE reflections SET doc = json_set(doc, '$.synthesized_at', ?)",
+                     ("2026-10-19T22:00:00+00:00",))
+    sessions.append(_session(DATE, datetime(2026, 10, 19, 23, 30, tzinfo=UTC)))
     assert (await synthesis_job.synthesize_day(DATE)).state == "succeeded"
     assert calls.read_text().split().count("save") == 2, calls.read_text()
     jobs_mod._engine = None

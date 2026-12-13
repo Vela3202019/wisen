@@ -234,9 +234,7 @@ async def sample_turns(labels: Labels, dates: list[str], dataset: str, *, n: int
             rerun_days.append(day)
             print(f"  {day}: no matching saved observation, ran the Observer")
         predictions = {c.turn_id: c.kind for c in observation.turn_corrections}
-        for session in data.sessions:
-            if session.source == "git" or session.date != day:
-                continue
+        for session in data.day_sessions(day):
             for i, heuristic in miner.normalized_predictions(session):
                 item = {
                     "id": _id(dataset, turn_id(session, i)),
