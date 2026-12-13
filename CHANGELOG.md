@@ -21,6 +21,9 @@ All notable changes to wisen are recorded here. The format follows
   dashboard's change log show the card. A store migration gives every old
   friction an id and a chain of its own, after a backup of the database. See
   [After the merge](docs/gardener.md#after-the-merge).
+- A paired laptop (stage B) gives its Observer the watch list of merged rules
+  and counts the watched situations into the rule's card, which goes to the
+  server as before. The checks and the pass answers stay on the laptop.
 
 ### Removed
 
