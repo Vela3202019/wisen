@@ -129,7 +129,7 @@
   .proposal .approve { background:#238636 !important; border-color:#238636 !important; color:#fff !important; }
   .proposal .reject { color:var(--misaligned) !important; }
   .proposal .state { font-size:12px; padding:2px 10px; border-radius:10px; background:var(--border); }
-  .proposal .state.applied, .proposal .state.approved { background:#1f4d2a; color:var(--aligned); }
+  .proposal .state.applied, .proposal .state.approved, .proposal .state.replaying { background:#1f4d2a; color:var(--aligned); }
   .proposal code { font-size:12px; overflow-wrap:anywhere; }
   .proposal a { color:var(--aligned); word-break:break-all; }
   .proposal .error { color:var(--misaligned); font-size:13px; margin:6px 0; }
@@ -500,7 +500,7 @@ function isWaiting(p) {
 // proposal until its branch or pull request is merged. Everything resolved
 // (rejected, expired, failed, merged, kept, reverted, ...) is the change log's.
 function onMainPage(p) {
-  return !p.closed_at && (isWaiting(p) || p.state === "approved" || p.state === "applied");
+  return !p.closed_at && (isWaiting(p) || ["approved", "replaying", "applied"].includes(p.state));
 }
 
 // Keep folds through data refreshes and page reloads in this tab. Storage can
@@ -548,6 +548,17 @@ function showTab(name) {
 const REFRESH = `<button onclick="load()" title="Refresh">↻ refresh</button>`;
 const updatedAt = () => `updated ${new Date().toLocaleTimeString([], {hour:"numeric", minute:"2-digit", second:"2-digit"})}`;
 
+// The replay agent's verdict on a branch, as counts: passes of graded runs in arm A (the harness as it was)
+// and arm B (with the proposal), per case. No text of the owner's sessions leaves the laptop.
+function replayLine(r) {
+  if (!r) return "";
+  const cases = (r.cases || []).map(c => `${c.cohort} ${c.a[0]}/${c.a[1]} → ${c.b[0]}/${c.b[1]}`).join(" · ");
+  const why = r.verdict === "could not test" && r.reason ? ` (${esc(r.reason)})` : "";
+  const dropped = (r.cases || []).reduce((n, c) => n + c.dropped, 0);
+  return `<p class="meta"><b>Replay: ${esc(r.verdict)}</b>${why}${cases ? ` · ${esc(cases)}` : ""}`
+    + `${dropped ? ` · ${dropped} runs dropped` : ""} · ${r.runs_used} runs</p>`;
+}
+
 // The approved card: once the laptop has made the branch, the diff it holds
 // and "Push & create PR"; then the pull request's link. A personal file
 // (home:…) has no remote, so its branch stays local for the owner to merge.
@@ -587,7 +598,8 @@ function renderApprovals(proposals) {
           <button class="reject" onclick="decide(this, 'rejected')">Reject</button>
         </div>`;
     else if (p.state === "approved") body = `<p class="meta">Approved. The laptop makes the branch next time it checks in; the diff shows here once it has.</p>`;
-    else if (p.state === "applied") body = `<pre>${diffHtml(p.payload.diff)}</pre>${publishControls(p)}`;
+    else if (p.state === "replaying") body = `<p class="meta">Replaying. A replay agent runs the cases on the laptop with and without this change. The verdict shows here.</p><pre>${diffHtml(p.payload.diff)}</pre>`;
+    else if (p.state === "applied") body = `${replayLine(p.replay)}<pre>${diffHtml(p.payload.diff)}</pre>${publishControls(p)}`;
     return proposalCard(p, expired ? "expired" : p.state,
       `${new Date(p.created_at).toLocaleString()}${batch}${expires}`, body, isWaiting(p));
   };
@@ -624,6 +636,7 @@ function renderChangeLog(proposals) {
     else if (["merged", "measuring", "kept", "revert_proposed"].includes(p.state))
       link = `Branch <code>${esc(branch)}</code>`;
     const body = `${lines.map(l => `<p class="meta">${l}</p>`).join("")}
+      ${replayLine(p.replay)}
       ${link ? `<p class="meta">${link}</p>` : ""}
       ${p.closed_at ? `<pre>${diffHtml(p.payload.diff)}</pre><div class="buttons"><button onclick="closeProposal(this, false)">Reopen card</button></div>` : ""}`;
     return proposalCard(p, p.closed_at ? "closed" : state, `${when}${batch}`, body);

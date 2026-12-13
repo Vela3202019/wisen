@@ -245,6 +245,17 @@ MIGRATIONS = [
     lambda conn: convert_reflections(conn),
     # 8: `recommendations` become `harness_proposals` (the same conversion, its second stage).
     lambda conn: convert_reflections(conn),
+    # 9: the replay agent's report for a proposal's branch (wisen/replay): the verdict on its card.
+    # `report` is the report.json the agent wrote, kept here so the card does not need the scratch folder.
+    """
+    CREATE TABLE proposal_replays (
+        proposal_id TEXT PRIMARY KEY,
+        user_id     TEXT NOT NULL,
+        verdict     TEXT NOT NULL,
+        report      TEXT NOT NULL,
+        at          TEXT NOT NULL
+    );
+    """,
 ]
 
 

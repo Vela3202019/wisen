@@ -58,6 +58,7 @@ import httpx
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from tests import replay_fakes
 from wisen import jobs as jobs_mod
 from wisen import store as store_mod
 from wisen.cloud import worker
@@ -73,6 +74,8 @@ from wisen.gardener.targets import LocalFiles, Refused, allowed, editable_files,
 from wisen.jobs import LEASE, JobEngine
 from wisen.proposals import IllegalTransition, Proposals
 from wisen.store import SqliteStore
+
+replay_fakes.install(_TMP)
 from wisen.synthesis import harness
 from wisen.synthesis.harness_tools import HarnessTools
 from wisen.synthesis.schema import KeyMoment, ReflectionDraft
@@ -376,7 +379,7 @@ async def check_apply_exactly_once(store, engine, clock, made) -> None:
     assert git(demo, "rev-list", "--count", f"main..{branch}") == "1"
     assert git(demo, "show", f"{branch}:CLAUDE.md") == (CLAUDE_MD + "\nRun tests: make test\n").strip()
     assert git(demo, "rev-parse", "--abbrev-ref", "HEAD") == "main" and not git(demo, "status", "--porcelain")
-    assert [e.to_state for e in await proposals.history(p.id)] == ["proposed", "approved", "applied"]
+    assert [e.to_state for e in await proposals.history(p.id)] == ["proposed", "approved", "replaying", "applied"]
     (job,) = _rows(store, "SELECT * FROM jobs WHERE kind = 'apply-proposal'")
     assert job["state"] == "succeeded" and job["attempts"] == 2, dict(job)
     print("✓ gardener: an approval makes exactly one commit on one branch, across a crash and a reconnect")
@@ -467,7 +470,7 @@ async def check_reset(store, engine, clock) -> None:
     other = {s: await make(s) for s in ("proposed", "approved", "applied", "rejected")}
     await proposals.decide(other["approved"], "approved", request_id="tap-x", actor="web:vela")
     await proposals.decide(other["applied"], "approved", request_id="tap-y", actor="web:vela")
-    await proposals.transition(other["applied"], "approved", "applied", request_id="applied:y", actor="applier")
+    await replay_fakes.applied(proposals, other["applied"], "applied:y", "applier")
     await proposals.decide(other["rejected"], "rejected", request_id="tap-z", actor="web:vela")
     for state, other_id in {**other, "unknown": "no-such-proposal"}.items():
         try:
@@ -501,15 +504,16 @@ async def check_reset(store, engine, clock) -> None:
     # A new tap is a new decision, and its attempt applies.
     d = await approve(pid, "tap-2")
     assert d.request_id == "tap-2" and (await proposals.get(pid)).state == "applied"
-    assert request_ids(pid)[-4:] == [
-        attempt_id("failed", pid, "tap-1"), "reset:1", "tap-2", attempt_id("applied", pid, "tap-2")]
+    assert request_ids(pid)[-5:] == [
+        attempt_id("failed", pid, "tap-1"), "reset:1", "tap-2", attempt_id("replaying", pid, "tap-2"),
+        attempt_id("replayed", pid, "tap-2")]
     assert gardener_refs(DEV / "demo") == [f"refs/heads/wisen/gardener/{pid}"]
 
     # Resends of the same commands are idempotent.
     assert await reset(pid, "reset:1") == event and (await proposals.get(pid)).state == "applied"
     await loop.on_decided(store, engine, pid)
     await drain(engine)
-    assert request_ids(pid)[-1] == attempt_id("applied", pid, "tap-2")
+    assert request_ids(pid)[-1] == attempt_id("replayed", pid, "tap-2")
     assert len(_rows(store, "SELECT 1 FROM jobs WHERE kind = 'apply-proposal' AND args LIKE ?", f"%{pid}%")) == 2
     assert gardener_refs(DEV / "demo") == [f"refs/heads/wisen/gardener/{pid}"]
 
@@ -911,7 +915,7 @@ async def check_past_proposals() -> None:
                                                                "evidence": []}, request_id="old-2", actor="gardener")
     await proposals.decide(merged.id, "approved", request_id="tap-old-2", actor="web:vela")
     clock.now += timedelta(days=1)
-    await proposals.transition(merged.id, "approved", "applied", request_id="applied:old-2", actor="apply")
+    await replay_fakes.applied(proposals, merged.id, "applied:old-2", "apply")
     await proposals.transition(merged.id, "applied", "merged", request_id="merged:old-2", actor="tend")
     merged_on = clock.now.date().isoformat()
     history = await HarnessTools(LocalFiles(), store, None, set()).list_past_file_proposals(10)

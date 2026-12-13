@@ -234,6 +234,7 @@ async def _gardener(args) -> None:
     from wisen.gardener.loop import on_decided
     from wisen.jobs import get_engine
     from wisen.proposals import IllegalTransition, Proposals
+    from wisen.replay.job import stored_report
     from wisen.store import get_store
 
     store, engine = get_store(), get_engine()
@@ -259,7 +260,7 @@ async def _gardener(args) -> None:
         await tend(store, engine)
         await drain(engine)
     if args.gardener_cmd in ("list", "status"):
-        rows = await proposals.list(states=None if args.all else ("proposed", "approved", "applied",
+        rows = await proposals.list(states=None if args.all else ("proposed", "approved", "replaying", "applied",
                                                                   "merged", "measuring"))
         if getattr(args, "json", False):
             print(json.dumps([{
@@ -267,10 +268,13 @@ async def _gardener(args) -> None:
                 "rationale": p.payload.get("rationale", ""), "diff": p.payload.get("diff", ""),
                 "created_at": p.created_at, "expires_at": p.expires_at,
                 "branch": (row["branch"] if p.state == "applied" and (row := git_row(store, p.id)) else None),
+                "replay": (r["verdict"] if (r := stored_report(store, p.id)) else None),
             } for p in rows], indent=2))
             return
         for p in rows:
             print(f"{p.id}  {p.state:<15} {p.target}")
+            if r := stored_report(store, p.id):
+                print(f"    replay: {r['verdict']}" + (f" ({r['reason']})" if r["reason"] else ""))
             if p.state == "applied" and (row := git_row(store, p.id)):
                 where = f"git --git-dir {row['git_dir']}" if row["git_dir"] else f"git -C {row['work_tree']}"
                 print(f"    branch {row['branch']}; merge it when you choose: {where} merge {row['branch']}")

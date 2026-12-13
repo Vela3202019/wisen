@@ -9,8 +9,9 @@ models on receipt, so the schema is the privacy boundary at both ends.
                server-side Gardener (or that the file is gone)
   usage        subscription usage percentages and reset times
   proposal     a Gardener proposal awaiting a human decision
-  proposal_update  a git state the laptop decided for a proposal (applied,
-               merged, measured, …), with its branch and measured numbers
+  proposal_update  a git state the laptop decided for a proposal (replaying,
+               applied, merged, measured, …), with its branch, the replay's
+               verdict as counts, and measured numbers
   metrics      one day's verification-loop numbers (no text)
   job_status   how a device job ended: state, timings, error class (and, for
                a publish job, the pull request it opened)
@@ -93,7 +94,7 @@ Branch = Annotated[str, StringConstraints(pattern=r"^wisen/gardener/[0-9a-f]{32}
 PrUrl = Annotated[_whole(300), StringConstraints(pattern=r"^https://\S+$")]   # a pull request's link
 Blob = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$", max_length=64)]  # a git blob id
 UpdateId = Annotated[str, StringConstraints(
-    pattern=r"^(cli|expire|applied|failed|merged|abandoned|measuring|measured):[0-9a-f]{32}$", max_length=50)]
+    pattern=r"^(cli|expire|applied|replaying|replayed|failed|merged|abandoned|measuring|measured):[0-9a-f]{32}$", max_length=50)]
 
 
 def user_id() -> str:
@@ -230,16 +231,35 @@ class CloudMeasure(BaseModel):
     after: MeasureWindow
 
 
+class CloudReplayCase(BaseModel):
+    """One replay case, as counts: passes and graded runs in arm A (the harness as it was) and arm B (with the
+    proposal). No text of the owner's sessions."""
+    cohort: Literal["targeted", "clean"]
+    a: tuple[int, int]
+    b: tuple[int, int]
+    dropped: int
+
+
+class CloudReplay(BaseModel):
+    """The replay agent's verdict on a proposal's branch, for its card (wisen/replay/report.py `card`)."""
+    verdict: Literal["better", "worse", "no change", "could not test"]
+    reason: Text | None = None
+    cases: list[CloudReplayCase] = Field(max_length=10)
+    not_built: int
+    runs_used: int
+
+
 class ProposalUpdate(BaseModel):
     """A move the laptop is the authority for (cloud-architecture §6.1)."""
     proposal_id: HexId
     request_id: UpdateId
-    from_state: Literal["approved", "applied", "merged", "measuring"]
-    to_state: Literal["applied", "failed", "merged", "abandoned", "measuring", "kept", "revert_proposed"]
+    from_state: Literal["approved", "replaying", "applied", "merged", "measuring"]
+    to_state: Literal["replaying", "applied", "failed", "merged", "abandoned", "measuring", "kept", "revert_proposed"]
     at: Label
     branch: Branch | None = None
     note: Text | None = None
     measure: CloudMeasure | None = None
+    replay: CloudReplay | None = None
 
 
 class ProposalUpdatePacket(ProposalUpdate, Envelope):
