@@ -373,6 +373,7 @@ async def observe_day(client: CloudClient, store: SqliteStore, day: str, force: 
     """Run the Observer on `day` and upload its notes, unless no session that
     day is newer than the notes already sent (then return why not). The raw
     sessions stay here; only the notes leave, through the egress gate."""
+    from wisen.gardener import after_merge
     from wisen.gardener.loop import record_metrics
     from wisen.ingestion.pipeline import ingest_all, ingest_sessions
     from wisen.llm import get_model
@@ -390,8 +391,17 @@ async def observe_day(client: CloudClient, store: SqliteStore, day: str, force: 
     # does not cost a model call every pass.
     await asyncio.to_thread(_set, store, f"observed_at:{day}", ts(datetime.now(UTC)))
     yesterday = await agent.load_yesterday(day)
-    # No merged rules to watch here: this Observer's notes go to the server and nothing is saved on this laptop.
-    observation = await agent.observe(await ingest_all(day), day, yesterday, get_model(), [])
+    # The merged rules to watch come from this laptop's own store: it applied, replayed and merged them, so it holds
+    # their locked checks. The pass answers stay here: the Observer sees only the question.
+    watched = await asyncio.to_thread(after_merge.watched_rules, store, day)
+    model = get_model()
+    observation = await agent.observe(await ingest_all(day), day, yesterday, model, watched)
+    # The watched situations stay on this laptop (the observation packet has no field for them). Code counts them
+    # into the card of each merged rule (`_cards`), and only that text goes up.
+    mode = config.observer_mode()
+    observer_model, prompt_hash = agent.observer_identity(mode, model)
+    await store.upsert_observation(day, observation.model_dump(mode="json"), mode=mode, model=observer_model,
+                                   prompt_hash=prompt_hash, chunks=1)
     # The verification numbers read transcripts, so they are counted here too.
     await asyncio.to_thread(record_metrics, store, day)
     await client.send_packet(observation_packet(observation, day, user=client.creds.user_id,

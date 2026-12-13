@@ -131,6 +131,16 @@ a server, in the dashboard's change log. Old stored frictions got an id and a
 chain of their own in a store migration (the database was copied first); no link
 was invented for them.
 
+On a paired laptop in stage B the Observer runs on the laptop, so the laptop
+builds the watch list from its own store (it applied, replayed and merged the
+rule, so it holds the locked checks) and keeps the watched situations and the
+pass answers at home. It counts them into the card and sends only the card text
+(an `after_merge` packet); the observation packet has no field for a watched
+situation. Check 1 (a friction of the chain came back) is weaker there: the
+server writes the reflections, and the laptop receives one only as the baseline
+that comes with an observe job (the latest before that day), so a friction on a
+day whose reflection never reached it is not seen.
+
 ## The replay
 
 Your approval is also the yes to test the change. The laptop starts a new Claude
