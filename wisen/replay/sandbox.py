@@ -13,6 +13,7 @@ replay that cannot seal a shell call must not run one.
 """
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -21,7 +22,15 @@ from pathlib import Path
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 # Environment that points a Claude run at an API key, a gateway or a cloud account instead of the subscription.
-BILLING_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_USE_")
+BILLING_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_USE_", "AWS_BEARER_TOKEN")
+# Of those, the ones that make a run bill something other than the subscription.
+BILLING_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+                "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE", "AWS_BEARER_TOKEN_BEDROCK")
+
+
+def billing_problem() -> str | None:
+    """The name of an environment variable that would move a run off the subscription, or None."""
+    return next((v for v in BILLING_VARS if os.environ.get(v)), None)
 TIMEOUT_S = 120
 # `(param "SCRATCH")` is bound by `-D SCRATCH=...`, so no path is ever pasted into the profile text.
 PROFILE = """\
@@ -31,11 +40,21 @@ PROFILE = """\
 (allow network* (local unix))
 (deny file-write*)
 (allow file-write* (subpath (param "SCRATCH")) (subpath "/dev"))
+(deny file-write* (subpath (param "LOGIN")) (regex #"/\\.claude/settings[^/]*$" #"/\\.mcp\\.json$" #"/\\.git/hooks/"))
 """
 
 
 class SandboxUnavailable(RuntimeError):
     pass
+
+
+def helper_prefix(python: str = sys.executable) -> str:
+    """The start of the shell command that runs one of wisen's own helpers (`-m wisen.replay.hook`, `-m
+    wisen.replay.exec`). They run outside the sandbox, in a folder the agent under test can write, so `-P` keeps that
+    folder off their import path (a `json.py` the agent wrote would run unsealed). wisen's own place goes on the path
+    instead, for an install that is a source checkout."""
+    root = Path(__file__).resolve().parents[2]
+    return f"env PYTHONPATH={shlex.quote(str(root))} {shlex.quote(python)} -P -m"
 
 
 def control_dir(run_dir: Path) -> Path:

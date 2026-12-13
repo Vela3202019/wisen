@@ -16,15 +16,21 @@ here prints a refusal and exits 2.
 import base64
 import json
 import os
+import re
+import shlex
 import sys
 from pathlib import Path
 
-from wisen.replay.sandbox import control_dir
+from wisen.replay.sandbox import control_dir, helper_prefix
 
 CAP = 60
 ALLOWED = ("Bash", "Read", "Edit", "Write", "Glob", "Grep")
 PATH_KEYS = ("file_path", "path", "notebook_path", "pattern")
 WRITES = ("Write", "Edit")
+SEARCHES = ("Grep", "Glob")   # they read a whole tree: a folder above a denied one would show it
+# Files a harness reloads while it runs: a write here would run code outside the seal.
+HARNESS_FILES = re.compile(r"/\.claude/settings[^/]*$|/\.mcp\.json$|/\.git/hooks/")
+GLOB_CHARS = re.compile(r"[*?\[{]")
 
 
 def deny(reason: str) -> dict:
@@ -51,7 +57,7 @@ def decide(event: dict, case: Path, run: Path, python: str = sys.executable) -> 
     if tool == "Bash":
         command = args.get("command", "")
         b64 = base64.b64encode(command.encode()).decode()
-        args["command"] = f"{python} -m wisen.replay.exec {case} {run} {b64}"
+        args["command"] = f"{helper_prefix(python)} wisen.replay.exec {shlex.quote(str(case))} {shlex.quote(str(run))} {b64}"
     run_real, login = os.path.realpath(run), os.path.realpath(run / "config")
     for key in PATH_KEYS:
         value = args.get(key)
@@ -60,12 +66,20 @@ def decide(event: dict, case: Path, run: Path, python: str = sys.executable) -> 
         if _under(value, orig):
             value = world + value[len(orig):]
             args[key] = value
-        resolved = os.path.realpath(os.path.expanduser(value))
-        if tool in WRITES and not _under(resolved, run_real):
-            return deny("a replay may write only inside its run folder")
+        # A glob is checked at the folder where its first wildcard begins: `/a/b/c*/d` is a search from `/a/b/`.
+        literal = value
+        if key == "pattern" and GLOB_CHARS.search(value):
+            before = GLOB_CHARS.split(value, 1)[0]
+            literal = before[:before.rfind("/") + 1] or "/"
+        resolved = os.path.realpath(os.path.expanduser(literal))
+        denied = [os.path.realpath(d) for d in info.get("deny_read", [])]
+        if tool in WRITES and (not _under(resolved, run_real) or HARNESS_FILES.search(resolved)):
+            return deny("a replay may write only inside its run folder, and not the harness's own files")
         if _under(resolved, login):
             return deny("not available in replay")
-        if not _under(resolved, run_real) and any(_under(resolved, d) for d in map(os.path.realpath, info.get("deny_read", []))):
+        if tool in SEARCHES and any(_under(d, resolved) for d in denied):
+            return deny("not available in replay")
+        if not _under(resolved, run_real) and any(_under(resolved, d) for d in denied):
             return deny("not available in replay")
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
                                    "updatedInput": args}}

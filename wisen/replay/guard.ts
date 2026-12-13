@@ -16,7 +16,7 @@ const CASE = env("REPLAY_CASE");
 const RUN = env("REPLAY_RUN");
 const ORIG = env("REPLAY_ORIG");
 const WORLD = env("REPLAY_WORLD");
-const PY = env("REPLAY_PY") || "python3";
+const PYPREFIX = env("REPLAY_PYPREFIX");   // `env PYTHONPATH=… python -P -m`: the agent's folder is off the import path
 const CAP = Number(env("REPLAY_CAP") || "60");
 const SYSTEM = fs.readFileSync(env("REPLAY_SYSTEM"), "utf8");
 let calls = 0;
@@ -34,6 +34,9 @@ const under = (p: string, folder: string) => p === folder || p.startsWith(folder
 const RUN_REAL = real(RUN);
 const LOGIN = path.join(RUN_REAL, "config");
 const DENY = env("REPLAY_DENY").split(":").filter(Boolean).map(real);
+const q = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`;
+const HARNESS_FILES = /\/\.claude\/settings[^/]*$|\/\.mcp\.json$|\/\.git\/hooks\//;
+const SEARCHES = ["grep", "find", "ls"];   // they read a whole tree: a folder above a denied one would show it
 const mapPath = (p: string) => (ORIG && under(p, ORIG) ? WORLD + p.slice(ORIG.length) : p);
 
 export default function (pi: ExtensionAPI) {
@@ -44,7 +47,7 @@ export default function (pi: ExtensionAPI) {
       if (calls > CAP) return { block: true, reason: "replay tool-call cap reached", terminate: true };
       if (isToolCallEventType("bash", event)) {
         const b64 = Buffer.from(event.input.command, "utf8").toString("base64");
-        event.input.command = `${PY} -m wisen.replay.exec ${CASE} ${RUN} ${b64}`;
+        event.input.command = `${PYPREFIX} wisen.replay.exec ${q(CASE)} ${q(RUN)} ${b64}`;
         return;
       }
       const input = event.input as any;
@@ -52,8 +55,11 @@ export default function (pi: ExtensionAPI) {
         input.path = mapPath(input.path);
         const resolved = real(input.path);
         const write = isToolCallEventType("write", event) || isToolCallEventType("edit", event);
-        if (write && !under(resolved, RUN_REAL)) {
-          return { block: true, reason: "a replay may write only inside its run folder" };
+        if (write && (!under(resolved, RUN_REAL) || HARNESS_FILES.test(resolved))) {
+          return { block: true, reason: "a replay may write only inside its run folder, and not the harness's own files" };
+        }
+        if (SEARCHES.includes(event.toolName) && DENY.some((d) => under(d, resolved))) {
+          return { block: true, reason: "not available in replay" };
         }
         if (under(resolved, LOGIN) || (!under(resolved, RUN_REAL) && DENY.some((d) => under(resolved, d)))) {
           return { block: true, reason: "not available in replay" };

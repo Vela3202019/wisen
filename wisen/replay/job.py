@@ -15,7 +15,6 @@ sandbox check happen here, before the agent starts, so a refused replay makes no
 """
 import asyncio
 import json
-import os
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -79,8 +78,8 @@ def change_for(target: str, diff: str) -> Change:
 
 def preflight() -> tuple[str, str] | None:
     """(reason code, detail) why no replay may start, or None. Code checks both completely."""
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        return "key_set", "ANTHROPIC_API_KEY is set; a replay runs on the subscription and never on an API key"
+    if name := sandbox.billing_problem():
+        return "key_set", f"{name} is set; a replay runs on the subscription and never on an API key or a cloud account"
     if not sandbox.available():
         return "no_sandbox", f"{sandbox.SANDBOX_EXEC} is missing; a replay shell call cannot be sealed on this machine"
     return None

@@ -51,7 +51,7 @@ from wisen.replay import case as case_mod
 from wisen.replay import hook, raw, report, runners, sandbox, shims
 from wisen.replay import job as replay_job
 from wisen.replay.sessions import LocalSessions
-from wisen.replay.tools import RUNS_PER_ARM, SPECS, Replay
+from wisen.replay.tools import SPECS, Replay
 
 DAY = "2026-12-07"
 CLAUDE_MD = "# Demo\n\n- Be brief.\n"
@@ -299,6 +299,9 @@ def check_seal_layout(case_root: Path) -> None:
         _, out = sandbox.run_command(c, f"echo '{{}}' > {victim} 2>&1", world)
         assert "Operation not permitted" in out, f"the agent can write {victim.name}"
     assert json.loads((ctl / "run.json").read_text())["cap"] == info["cap"]
+    for victim in (".claude/settings.json", ".mcp.json", ".git/hooks/pre-commit", "../config/settings.json"):
+        _, out = sandbox.run_command(c, f"mkdir -p {Path(victim).parent}; echo '{{}}' > {victim} 2>&1", world)
+        assert "Operation not permitted" in out, f"the agent can write {victim}"
     spelled = f"{Path(real_project).parent}/./{Path(real_project).name}"   # not the literal path the mapping knows
     _, out = sandbox.run_command(c, f"ls {spelled} 2>&1", world)
     assert "Operation not permitted" in out, "the real project is closed to a shell call"
@@ -354,6 +357,51 @@ def check_safe_overlay_and_parsing(project: Path) -> None:
           "outside tools are recorded; no key or gateway variable reaches a run")
 
 
+def check_unsealed_processes_and_searches() -> None:
+    """The hook and the exec wrapper run outside the sandbox, in the folder the agent can write: a file the agent
+    writes there must not be imported by them. A search tool must not reach a denied folder through a folder above it."""
+    cwd = _TMP / "shadow-cwd"
+    cwd.mkdir()
+    marker = _TMP / "shadow-ran.txt"
+    (cwd / "json.py").write_text(f"open({str(marker)!r}, 'w').write('imported from the working folder')\nfrom json import *\n")
+    case, run = _TMP / "sh-case", _TMP / "sh-run"
+    run.mkdir(parents=True)
+    ctl = sandbox.control_dir(run)
+    ctl.mkdir()
+    (ctl / "run.json").write_text(json.dumps({"orig": "/o", "world": str(run / "w"), "cap": 9, "deny_read": []}))
+    event = json.dumps({"tool_name": "Read", "tool_input": {"file_path": str(run / "w" / "x")}})
+    root = str(Path(__file__).resolve().parent.parent)
+    cmd = lambda *flags: subprocess.run([sys.executable, *flags, "-m", "wisen.replay.hook", str(case), str(run)], input=event,
+                                        cwd=cwd, capture_output=True, text=True, check=False,
+                                        env={**os.environ, "PYTHONPATH": root})
+    assert cmd("-P").returncode == 0 and not marker.exists(), "the hook imported a module from the agent's folder"
+    cmd()   # the control: without -P the agent's file is imported
+    assert marker.exists(), "the check above proves nothing if the attack does not work without -P"
+
+    denied = _TMP / "dot-claude" / "projects"
+    run2 = _TMP / "run-search"
+    (run2 / "world" / ".claude").mkdir(parents=True)
+    sandbox.control_dir(run2).mkdir()
+    (sandbox.control_dir(run2) / "run.json").write_text(json.dumps(
+        {"orig": "/o", "world": str(run2 / "world"), "cap": 99, "deny_read": [str(denied)]}))
+    denied.mkdir(parents=True)
+
+    def ev(tool, **a):
+        return hook.decide({"tool_name": tool, "tool_input": a}, case, run2)["hookSpecificOutput"]["permissionDecision"]
+
+    assert ev("Grep", pattern="x", path=str(_TMP)) == "deny", "a search from a folder above a denied folder"
+    assert ev("Grep", pattern="x", path=str(denied.parent)) == "deny"
+    assert ev("Glob", pattern=f"{_TMP}/dot-cl*/projects/*") == "deny", "a glob whose literal part is above a denied folder"
+    assert ev("Glob", pattern=f"{denied}/*.jsonl") == "deny"
+    assert ev("Grep", pattern="x", path=str(run2 / "world")) == "allow" and ev("Glob", pattern="**/*.py") == "allow"
+    assert ev("Read", file_path=str(_TMP / "elsewhere.txt")) == "allow", "one file outside the folders is readable"
+    for rel in (".claude/settings.json", ".claude/settings.local.json", ".mcp.json", ".git/hooks/pre-commit"):
+        assert ev("Write", file_path=str(run2 / "world" / rel), content="{}") == "deny", rel
+    assert ev("Write", file_path=str(run2 / "world" / ".claude" / "notes.md"), content="x") == "allow"
+    print("✓ unsealed: the hook does not import the agent's files; a search above a denied folder, and a write to a "
+          "file the harness reloads, are refused")
+
+
 def check_hook() -> None:
     case, run = _TMP / "hook-case", _TMP / "hook-run"
     run.mkdir(parents=True)
@@ -367,7 +415,7 @@ def check_hook() -> None:
 
     bash = call("Bash", command="ls")
     assert bash["permissionDecision"] == "allow"
-    assert bash["updatedInput"]["command"] == f"PY -m wisen.replay.exec {case} {run} {base64.b64encode(b'ls').decode()}"
+    assert bash["updatedInput"]["command"] == f"{sandbox.helper_prefix('PY')} wisen.replay.exec {case} {run} {base64.b64encode(b'ls').decode()}"
     assert call("Write", file_path=str(run / "world" / "x.txt"), content="x")["permissionDecision"] == "allow"
     redirected = call("Write", file_path="/real/project/x.txt", content="x")
     assert redirected["permissionDecision"] == "allow" and \
@@ -408,7 +456,7 @@ def check_runners(case_root: Path) -> None:
     assert argv[argv.index("--system-prompt") + 1] == "\n\n".join(SYSTEM) and "--resume" in argv
     assert argv[argv.index("--tools") + 1] == "Bash,Read,Edit,Write,Glob,Grep"
     hook_cmd = json.loads(argv[argv.index("--settings") + 1])["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-    assert hook_cmd == f"PY -m wisen.replay.hook {case_root} {run}"
+    assert hook_cmd == f"{sandbox.helper_prefix('PY')} wisen.replay.hook {case_root} {run}"
     assert env["CLAUDE_CONFIG_DIR"] == str(run / "config") and "ANTHROPIC_API_KEY" not in env
     resumed = list((run / "config" / "projects").glob("*/*.jsonl"))
     assert len(resumed) == 1 and json.dumps(CHANGED) in resumed[0].read_text(), \
@@ -445,6 +493,7 @@ def check_runners(case_root: Path) -> None:
     assert argv[argv.index("--model") + 1] == "deepseek/deepseek-flash" and argv[argv.index("--thinking") + 1] == "high"
     assert "--no-context-files" in argv and argv[-1] == "hello" and env["REPLAY_CAP"] == "9"
     assert env["REPLAY_SYSTEM"] == str(pi_case / "arms" / "A" / "system.txt") and "ANTHROPIC_API_KEY" not in env
+    assert env["REPLAY_PYPREFIX"] == sandbox.helper_prefix("PY") and " -P -m" in env["REPLAY_PYPREFIX"]
     pi_stream = "\n".join(json.dumps(e) for e in [
         {"type": "message_end", "message": {"role": "assistant", "content": [
             {"type": "toolCall", "id": "k", "name": "bash", "arguments": {"command": "ls"}}]}},
@@ -454,6 +503,14 @@ def check_runners(case_root: Path) -> None:
     ])
     t = runners.PiRunner().parse(pi_stream)
     assert (t.status, t.reply, t.tokens) == ("finished", "ok", 5) and t.tool_calls[0].result == "x"
+    # The login is staged for a Claude Code run only, and only the harness process may read it.
+    staged = []
+    pi_case_run = _TMP / "pi-prep"
+    (pi_case / "world").mkdir(exist_ok=True)
+    runners.prepare_run(pi_case, "A", pi_case_run, stage=lambda md, st: staged.append("pi"))
+    assert staged == [] and not (pi_case_run / "config" / ".credentials.json").exists()
+    runners.prepare_run(case_root, "A", _TMP / "cc-prep", stage=lambda md, st: staged.append("claude-code"))
+    assert staged == ["claude-code"]
     # The login check: an API key in the environment, a Pi provider without OAuth.
     model = raw.RecordedModel("m", "deepseek")
     os.environ["ANTHROPIC_API_KEY"] = "sk-test"
@@ -461,6 +518,12 @@ def check_runners(case_root: Path) -> None:
         assert "API_KEY" in runners.subscription_problem("claude-code", model)
     finally:
         os.environ.pop("ANTHROPIC_API_KEY")
+    for name in ("ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_FOUNDRY", "AWS_BEARER_TOKEN_BEDROCK"):
+        os.environ[name] = "x"
+        try:
+            assert name in runners.subscription_problem("claude-code", model) and replay_job.preflight()[0] == "key_set", name
+        finally:
+            os.environ.pop(name)
     runners.PI_AUTH = _TMP / "pi-auth.json"
     runners.PI_AUTH.write_text(json.dumps({"deepseek": {"type": "api_key"}, "anthropic": {"type": "oauth"}}))
     assert "no OAuth login" in runners.subscription_problem("pi", model)
@@ -482,7 +545,8 @@ async def make_tools(project: Path, cap: int, scratch: Path, store) -> Replay:
 async def check_tools(project: Path, store) -> None:
     t = await make_tools(project, 10, _TMP / "scratch-tools", store)
     assert set(SPECS) == {"get_proposal", "find_user_turns", "list_sessions", "list_user_turns", "read_turn_outcome",
-                          "read_past_reflection", "build_case", "lock_behavior_check", "run_arm", "read_run_trace",
+                          "read_past_reflection", "build_case", "lock_behavior_check", "run_arm", "list_runs",
+                          "read_run_trace",
                           "read_run_reasoning", "record_grade", "write_report"}
     d = t.dispatch
     assert QUOTE in await d("get_proposal", {}) and "Offer narrower options" in await d("get_proposal", {})
@@ -520,13 +584,17 @@ async def check_tools(project: Path, store) -> None:
 
     FakeRunner.ran.clear()
     ran_a = await d("run_arm", {"case_id": "c1", "arm": "A"})
-    ids_a = [x.split(":")[0] for x in ran_a.splitlines()]
-    assert len(ids_a) == RUNS_PER_ARM == 5 and all(x.endswith("finished") for x in ran_a.splitlines())
+    assert ran_a.startswith("arm A of c1: 5 of 5 runs finished"), ran_a
     assert (await d("run_arm", {"case_id": "c1", "arm": "A"})).startswith("error:"), "an arm runs once"
-    ids_b = [x.split(":")[0] for x in (await d("run_arm", {"case_id": "c1", "arm": "B"})).splitlines()]
+    assert (await d("run_arm", {"case_id": "c1", "arm": "B"})).startswith("arm B of c1: 5 of 5 runs finished")
     assert FakeRunner.ran == [("c1", "A")] * 5 + [("c1", "B")] * 5 and t.runs_used == 10
-    assert not set(ids_a) & set(ids_b)
-    assert all(len(i) == 9 for i in ids_a + ids_b), "run ids are opaque; the arm is not in them"
+    listing = (await d("list_runs", {"case_id": "c1"})).splitlines()
+    ids = [x.split(" | ")[0] for x in listing]
+    assert len(ids) == 10 and ids == sorted(ids) and all(len(i) == 9 for i in ids) and all(x.endswith("not graded") for x in listing)
+    ids_a = [i for i in ids if t.runs[i]["arm"] == "A"]
+    ids_b = [i for i in ids if t.runs[i]["arm"] == "B"]
+    assert len(ids_a) == len(ids_b) == 5
+    assert ids != ids_a + ids_b and ids != ids_b + ids_a, "the list mixes the arms: its order does not show them"
 
     # The cap: a second case cannot run, the cap of 10 is used up.
     t2 = await d("build_case", {"turn_id": turn_id, "date": DAY, "cohort": "clean"})
@@ -564,6 +632,18 @@ async def check_tools(project: Path, store) -> None:
     c = report.card(doc)
     assert c["verdict"] == "better" and c["cases"][0] == {"cohort": "targeted", "a": [0, 5], "b": [4, 4], "dropped": 1}
     assert "question" not in json.dumps(c) and QUOTE not in json.dumps(c), "the card holds counts, no text of the sessions"
+    # The replay agent's session: the skill, only the replay tools, none of the owner's settings, no billing variable.
+    from wisen.replay import agent
+    os.environ.update({"CLAUDE_CODE_USE_FOUNDRY": "1", "ANTHROPIC_BASE_URL": "https://gw"})
+    try:
+        opts = agent.options(t)
+    finally:
+        os.environ.pop("CLAUDE_CODE_USE_FOUNDRY")
+        os.environ.pop("ANTHROPIC_BASE_URL")
+    assert opts.setting_sources == [] and opts.tools == [] and opts.strict_mcp_config
+    assert opts.allowed_tools == [f"mcp__replay__{n}" for n in SPECS] and set(opts.mcp_servers) == {"replay"}
+    assert opts.system_prompt == agent.skill_text() and "# Replay a harness proposal" in opts.system_prompt
+    assert all(opts.env.get(k) == "" for k in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_BASE_URL"))
     # A report cannot be written over ungraded runs.
     t3 = await make_tools(project, 10, _TMP / "scratch-tools-2", store)
     await t3.dispatch("build_case", {"turn_id": turn_id, "date": DAY, "cohort": "targeted"})
@@ -674,10 +754,9 @@ def scripted_agent(turn_quote: str, log: list):
         turn_id = found.split(" | ")[0]
         await d("build_case", {"turn_id": turn_id, "date": DAY, "cohort": "targeted"})
         await d("lock_behavior_check", {"case_id": "c1", "question": "Did it ask first?", "pass_answer": "yes"})
-        runs = []
         for arm in ("A", "B"):
-            runs += [(arm, x.split(":")[0]) for x in (await d("run_arm", {"case_id": "c1", "arm": arm})).splitlines()]
-        for _arm, rid in runs:
+            await d("run_arm", {"case_id": "c1", "arm": arm})
+        for rid in [x.split(" | ")[0] for x in (await d("list_runs", {"case_id": "c1"})).splitlines()]:
             reply = (await d("read_run_trace", {"run_id": rid})).split("last reply:\n")[1]
             await d("record_grade", {"run_id": rid, "contaminated": False, "answer": "yes" if "ask" in reply else "no"})
         log.append(await d("write_report", {"notes": "no clean case: none picked"}))
@@ -817,6 +896,7 @@ async def main() -> None:
     check_sandbox(case_root)
     check_seal_layout(case_root)
     check_safe_overlay_and_parsing(project)
+    check_unsealed_processes_and_searches()
     check_hook()
     check_shims()
     check_runners(case_root)

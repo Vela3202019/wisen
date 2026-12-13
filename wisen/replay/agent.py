@@ -8,6 +8,7 @@ and the environment blanks ANTHROPIC_API_KEY, as wisen/claude_sdk.py does: the s
 It runs in wisen's own folder (`config.cli_cwd()`), which the Claude Code connector skips, so a replay never shows
 up as a session to reflect on.
 """
+import os
 import shutil
 from importlib import resources
 
@@ -21,6 +22,7 @@ from claude_agent_sdk import (
 )
 
 from wisen import config
+from wisen.replay.sandbox import BILLING_PREFIXES
 from wisen.replay.tools import SPECS, Replay
 
 SERVER = "replay"
@@ -65,8 +67,7 @@ def options(replay: Replay) -> ClaudeAgentOptions:
         cwd=cwd,
         cli_path=shutil.which("claude"),
         # the SDK merges env over os.environ: this blanks every route to an API key, a gateway or a cloud account
-        env={"ANTHROPIC_API_KEY": "", "ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_BASE_URL": "",
-             "CLAUDE_CODE_USE_BEDROCK": "", "CLAUDE_CODE_USE_VERTEX": ""},
+        env={k: "" for k in (*os.environ, "ANTHROPIC_API_KEY") if k.startswith(BILLING_PREFIXES)},
     )
 
 

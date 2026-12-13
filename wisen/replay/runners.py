@@ -13,6 +13,7 @@ refuses anything else, and the environment of a run never holds an API key.
 """
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -21,7 +22,12 @@ from pathlib import Path
 
 from wisen.evals.replay import stage_config
 from wisen.replay import enabled, raw
-from wisen.replay.sandbox import BILLING_PREFIXES, control_dir
+from wisen.replay.sandbox import (
+    BILLING_PREFIXES,
+    billing_problem,
+    control_dir,
+    helper_prefix,
+)
 
 RUN_TIMEOUT_S = 900
 TOOL_CAP = 60
@@ -45,8 +51,8 @@ class RunTrace:
 def subscription_problem(source: str, model: raw.RecordedModel) -> str | None:
     """Why this run would not be on the owner's subscription, or None. Code checks it completely: the key is in
     the environment or it is not; the Pi provider's login is OAuth or it is not."""
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        return "ANTHROPIC_API_KEY is set; a replay never runs on an API key"
+    if name := billing_problem():
+        return f"{name} is set; a replay never runs on an API key or a cloud account"
     if source == "pi":
         try:
             entry = json.loads(PI_AUTH.read_text()).get(model.provider or "")
@@ -82,7 +88,10 @@ def prepare_run(case_root: Path, arm: str, run_dir: Path, cap: int = TOOL_CAP, s
     for rel in UNSEALED_CONFIG:
         (world / rel).unlink(missing_ok=True)
     config = run_dir / "config"
-    stage(None, config)
+    if case["source"] == "claude-code":
+        stage(None, config)       # the login is only for the harness process, and only Claude Code needs it
+    else:
+        config.mkdir()
     if (arm_dir / "overlay" / "config").is_dir():
         shutil.copytree(arm_dir / "overlay" / "config", config, dirs_exist_ok=True)
     home = Path.home()
@@ -109,7 +118,7 @@ class ClaudeCodeRunner:
     def command(self, case_root: Path, run_dir: Path, arm: str, python: str = sys.executable) -> tuple[list[str], dict]:
         case = json.loads((case_root / "case.json").read_text())
         info = json.loads((control_dir(run_dir) / "run.json").read_text())
-        hook = f"{python} -m wisen.replay.hook {case_root} {run_dir}"
+        hook = f"{helper_prefix(python)} wisen.replay.hook {shlex.quote(str(case_root))} {shlex.quote(str(run_dir))}"
         settings = {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook}]}]}}
         # The arm's cut session goes where Claude Code looks for the session of this working folder.
         cwd = os.path.realpath(info["cwd"])
@@ -181,7 +190,7 @@ class PiRunner:
                 "--model", f"{m['provider']}/{m['id']}", *(["--thinking", m["effort"]] if m["effort"] else []),
                 "--mode", "json", (case_root / "input.txt").read_text()]
         env = _env({"REPLAY_CASE": str(case_root), "REPLAY_RUN": str(run_dir), "REPLAY_ORIG": info["orig"],
-                    "REPLAY_WORLD": info["world"], "REPLAY_PY": python, "REPLAY_CAP": str(info["cap"]),
+                    "REPLAY_WORLD": info["world"], "REPLAY_PYPREFIX": helper_prefix(python), "REPLAY_CAP": str(info["cap"]),
                     "REPLAY_SYSTEM": str(case_root / "arms" / arm / "system.txt"),
                     "REPLAY_DENY": ":".join(info["deny_read"])})
         return argv, env

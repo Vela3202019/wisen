@@ -17,7 +17,7 @@ def install(tmp: Path) -> None:
     os.environ.pop("ANTHROPIC_API_KEY", None)
 
     async def fake_agent(replay) -> dict:
-        replay.written = report.could_not_test(replay.proposal_id, "fake replay agent in a test")
+        replay.written = report.could_not_test(replay.proposal_id, "no_report", "fake replay agent in a test")
         return {}
 
     job.run_agent = fake_agent

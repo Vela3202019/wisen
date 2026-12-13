@@ -26,7 +26,10 @@ returns, and where each part comes from (code wrote every part below, no model d
       model's words as a value. A locked check cannot change, and no run starts without one.
   run_arm(case_id, arm)
       Runs the case 5 times in arm A (the harness files at the cut) or arm B (the same with the proposal
-      applied). Returns one line per run: opaque run id, how it ended. The run ids do not show the arm.
+      applied). Returns how many runs finished and how many failed. It does not name the runs.
+  list_runs(case_id)
+      The case's runs of both arms in one list, in the order of their opaque ids, so the order does not show the
+      arm: run id, how it ended, whether it is graded. From the replay's recorded state.
   read_run_trace(run_id)
       The run's tool calls with their results, and its last reply. From the harness's event stream.
   read_run_reasoning(run_id)
@@ -221,6 +224,8 @@ class Replay:
                 trace = await asyncio.to_thread(self.runner_for(meta["source"]).run, case_root, run_dir, arm)
             except Exception as e:  # noqa: BLE001  a run that cannot start is a failed run, not a failed replay
                 trace = runners.RunTrace("error", error=f"{type(e).__name__}: {e}")
+            finally:
+                (run_dir / "config" / ".credentials.json").unlink(missing_ok=True)   # the login never stays on disk
             self.traces[run_id] = trace
             self.runs[run_id]["status"] = trace.status
             self.runs[run_id]["tokens"] = trace.tokens
@@ -231,7 +236,16 @@ class Replay:
             return f"{run_id}: {trace.status}" + (f" ({trace.error})" if trace.error else "")
 
         # The 5 runs go side by side, so one tool call lasts about as long as one run.
-        return "\n".join(await asyncio.gather(*(one(i) for i in ids)))
+        results = await asyncio.gather(*(one(i) for i in ids))
+        failed = [r for r in results if not r.endswith("finished")]
+        return (f"arm {arm} of {case_id}: {len(results) - len(failed)} of {len(results)} runs finished"
+                + ("".join(f"\n{r}" for r in failed)) + ". list_runs shows the runs; grade each finished one.")
+
+    async def list_runs(self, case_id: str) -> str:
+        self._case(case_id)
+        runs = sorted((i, r) for i, r in self.runs.items() if r["case"] == case_id)   # by opaque id: arms are mixed
+        return "\n".join(f"{i} | {r['status']} | " + ("graded" if r["contaminated"] is not None else "not graded")
+                         for i, r in runs) or "no run yet"
 
     def _trace(self, run_id: str) -> runners.RunTrace:
         self._run(run_id)
@@ -339,9 +353,12 @@ SPECS: dict[str, tuple[str, dict]] = {
         {"case_id": _STR, "question": _STR, "pass_answer": {"type": "string", "enum": ["yes", "no"]}},
         ["case_id", "question", "pass_answer"]),
     "run_arm": _spec(
-        "Run a case 5 times in arm A (harness files at the cut) or arm B (the same with the proposal applied). One "
-        "line per run: run id and how it ended. Run ids do not show the arm.",
+        "Run a case 5 times in arm A (harness files at the cut) or arm B (the same with the proposal applied). "
+        "Returns how many runs finished.",
         {"case_id": _STR, "arm": {"type": "string", "enum": ["A", "B"]}}, ["case_id", "arm"]),
+    "list_runs": _spec(
+        "The runs of a case, both arms mixed in the order of their ids: run id, how it ended, graded or not. The "
+        "list does not show the arm.", {"case_id": _STR}, ["case_id"]),
     "read_run_trace": _spec(
         "The tool calls of one run with their results, and its last reply.", {"run_id": _STR}, ["run_id"]),
     "read_run_reasoning": _spec(
