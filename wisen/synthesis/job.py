@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from wisen import config
-from wisen.gardener import loop
+from wisen.gardener import after_merge, loop
 from wisen.ingestion.pipeline import ingest_all, ingest_sessions
 from wisen.jobs import Job, JobContext, PermanentFailure, get_engine
 from wisen.llm import get_model
@@ -56,6 +56,8 @@ async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
         raise PermanentFailure(str(e)) from e
     yesterday_doc = await agent.load_yesterday(date)
     model = get_model()
+    # The merged rules to watch: the Observer records a situation of each that came up (wisen/gardener/after_merge.py).
+    watched = await asyncio.to_thread(after_merge.watched_rules, ctx.engine.store, date)
 
     # Ingested once per run, however many chunks there are. Only the
     # Observer's outputs are journaled, never the raw sessions it read.
@@ -63,17 +65,17 @@ async def run_synthesis_job(ctx: JobContext, args: dict) -> dict:
     # Search mode reads the day through tools, so it never packs it into chunks;
     # `agent.observe` is where the mode picks the Observer.
     chunks = 1
-    plan = None if observer_mode == "search" else agent.plan_observer(result, date, yesterday_doc)
+    plan = None if observer_mode == "search" else agent.plan_observer(result, date, yesterday_doc, watched)
     if plan is None or len(plan.prompts) == 1:  # search mode, or a day that fits: one call
         observation = await ctx.step(
-            "observe", lambda: agent.observe(result, date, yesterday_doc, model),
+            "observe", lambda: agent.observe(result, date, yesterday_doc, model, watched),
             replay_safe=True, output=DayObservation)
     else:
         print(f"  [Stage 1] Day too big for one call: {len(plan.prompts)} parts, "
               f"{plan.split} sessions cut by turns.")
         chunks = len(plan.prompts)
         parts = [
-            await ctx.step(f"observe-{i}", lambda prompt=prompt, i=i: agent.observe_part(prompt, model, result, date, i),
+            await ctx.step(f"observe-{i}", lambda prompt=prompt, i=i: agent.observe_part(prompt, model, result, date, i, watched),
                            replay_safe=True, output=DayObservation)
             for i, prompt in enumerate(plan.prompts, 1)
         ]

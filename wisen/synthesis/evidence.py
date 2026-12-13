@@ -13,8 +13,10 @@ Whether the quote supports the claim is a meaning check and is not made here.
 The Reflection gets the same check one step later (`keep_verified_reflection`):
 every evidence field names one of today's key moments and quotes it.
 
-One more check, complete, belongs to the after-merge checks (plan step 13):
+Two more checks, both complete, belong to the after-merge checks (plan step 13):
 
+  keep_verified_watched   a watched situation names a rule that the Observer was given to watch, a turn it
+                          was shown, and a quote that is in that turn.
   chain_frictions         a friction that says it continues an earlier friction names an id that a past
                           Reflection holds, and quotes that earlier friction. The link is the model's
                           judgment of meaning. Code never links two frictions by words, and never invents a
@@ -80,6 +82,23 @@ def keep_verified(observation: DayObservation, texts: dict[str, str], shown: set
             if m.turn_id in shown and m.turn_id in texts and quote_in_text(m.quote, texts[m.turn_id])]
     dropped = len(observation.key_moments) - len(kept)
     observation.key_moments = kept
+    return dropped
+
+
+def keep_verified_watched(observation: DayObservation, texts: dict[str, str], shown: set[str],
+                          watch_ids: set[str]) -> int:
+    """Drop the watched situations whose watch_id was not in the list given to the Observer, whose turn was
+    not shown to it, or whose quote is not in that turn. A turn counts once for one check. Returns how many
+    were dropped."""
+    kept, seen = [], set()
+    for w in observation.watched_situations:
+        key = (w.watch_id, w.turn_id)
+        if (key not in seen and w.watch_id in watch_ids and w.turn_id in shown and w.turn_id in texts
+                and quote_in_text(w.quote, texts[w.turn_id])):
+            kept.append(w)
+            seen.add(key)
+    dropped = len(observation.watched_situations) - len(kept)
+    observation.watched_situations = kept
     return dropped
 
 

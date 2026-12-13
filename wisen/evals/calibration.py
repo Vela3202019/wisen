@@ -230,7 +230,7 @@ async def sample_turns(labels: Labels, dates: list[str], dataset: str, *, n: int
             print(f"  {day}: using the saved observation (same mode, model and prompt), no Observer run")
         else:
             history = await labels.store.list_reflections(limit=1, before=day)
-            observation = await observe(data, day, history[0] if history else None, model)
+            observation = await observe(data, day, history[0] if history else None, model, [])   # no merged rule to watch in a calibration run
             rerun_days.append(day)
             print(f"  {day}: no matching saved observation, ran the Observer")
         predictions = {c.turn_id: c.kind for c in observation.turn_corrections}

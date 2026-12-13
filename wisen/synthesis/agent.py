@@ -178,11 +178,14 @@ def _build_observer_context(
     result: IngestResult,
     date: str,
     yesterday_doc: dict | None,
+    watched: list,
     chat_texts: list[str] | None = None,
     part_header: str | None = None,
 ) -> str:
-    """The Observer's input. `chat_texts` replaces the day's formatted chat
-    sessions (one chunk of them); `part_header` says which part of the day it is."""
+    """The Observer's input. `watched` is the list of merged rules to watch (wisen/gardener/after_merge.py).
+    `chat_texts` replaces the day's formatted chat sessions (one chunk of them); `part_header` says which part
+    of the day it is."""
+    from wisen.gardener import after_merge
     from wisen.synthesis import facts  # facts imports this module
 
     sections = [part_header] if part_header else []
@@ -205,6 +208,9 @@ def _build_observer_context(
         sections.append(f"## Agent Configs\n\n{configs_text}")
 
     sections.append(_format_yesterday(yesterday_doc))
+
+    if watched:
+        sections.append("## Merged rules to watch\n\n" + after_merge.format_watched(watched))
 
     return "\n\n".join(sections)
 
@@ -276,17 +282,18 @@ def _part_header(i: int, n: int, units: list[_Unit]) -> str:
             "Other parts of the day are observed separately.")
 
 
-def plan_observer(result: IngestResult, date: str, yesterday_doc: dict | None) -> ObserverPlan:
+def plan_observer(result: IngestResult, date: str, yesterday_doc: dict | None, watched: list) -> ObserverPlan:
     """The Observer prompts for the day. A day that fits the budget gets one,
     the same as always. A bigger one is packed in time order, whole sessions
     per chunk; the shared context (configs, yesterday, git commits) is in every chunk."""
     fixed = (len(OBSERVER_PROMPT) + len(json.dumps(DayObservation.model_json_schema()))
-             + len(_observer_prompt(date, _build_observer_context(result, date, yesterday_doc, chat_texts=[]))))
+             + len(_observer_prompt(date, _build_observer_context(result, date, yesterday_doc, watched, chat_texts=[]))))
     sessions = sorted(result.day_sessions(date), key=lambda s: s.started_at.astimezone(UTC))
     whole = [_format_session(s) for s in result.day_sessions(date)]
     total = fixed + sum(len(t) for t in whole) + len(_SEPARATOR) * len(whole)
     if total <= OBSERVER_BUDGET_CHARS:
-        return ObserverPlan([_observer_prompt(date, _build_observer_context(result, date, yesterday_doc))], 0, total)
+        return ObserverPlan([_observer_prompt(date, _build_observer_context(result, date, yesterday_doc, watched))],
+                            0, total)
 
     room = OBSERVER_BUDGET_CHARS - fixed - _PART_HEADER_ALLOWANCE
     units: list[_Unit] = []
@@ -310,7 +317,7 @@ def plan_observer(result: IngestResult, date: str, yesterday_doc: dict | None) -
             used = size
     prompts = [
         _observer_prompt(date, _build_observer_context(
-            result, date, yesterday_doc, [u.text for u in chunk], _part_header(i, len(chunks), chunk)))
+            result, date, yesterday_doc, watched, [u.text for u in chunk], _part_header(i, len(chunks), chunk)))
         for i, chunk in enumerate(chunks, 1)
     ]
     return ObserverPlan(prompts, split, total)
@@ -321,7 +328,7 @@ def _build_synthesizer_context(observation: DayObservation, day_facts: "facts.Da
     are read through the history tools (wisen/synthesis/history_tools.py)."""
     from wisen.synthesis import facts  # facts imports this module
 
-    obs_json = observation.model_dump_json(indent=2, exclude={"turn_corrections"})
+    obs_json = observation.model_dump_json(indent=2, exclude={"turn_corrections", "watched_situations"})
     parts = [f"## DayObservation (from Observer agent)\n\n```json\n{obs_json}\n```"]
     if day_facts is not None:
         parts.append("## DayFacts\n\nCounted by code from the transcripts and git, so exact.\n\n"
@@ -351,39 +358,45 @@ async def _generate(
 
 # ── Stages (each one checkpointed separately by the synthesis job) ────────────
 
-async def observe(result: IngestResult, date: str, yesterday_doc: dict | None, model: str) -> DayObservation:
-    """Stage 1: Observer."""
+async def observe(result: IngestResult, date: str, yesterday_doc: dict | None, model: str,
+                  watched: list) -> DayObservation:
+    """Stage 1: Observer. `watched` is the list of merged rules to watch (wisen/gardener/after_merge.py): the
+    full-mode prompt holds it, and the search tool `list_merged_rules_to_watch` returns it."""
     if config.observer_mode() == "search":
         from wisen.synthesis import search_observer
-        return await search_observer.observe(result, date, yesterday_doc, model)
+        return await search_observer.observe(result, date, yesterday_doc, model, watched)
     counts = result.summary()["by_source"]
     found = ", ".join(f"{n} {source}" for source, n in sorted(counts.items())) or "no sessions"
     print(f"  [Stage 1] Observer reading {found}, {len(result.configs)} config files "
           "(usually a minute or two)...")
-    observer_context = _build_observer_context(result, date, yesterday_doc)
+    observer_context = _build_observer_context(result, date, yesterday_doc, watched)
     observation = await _generate(
         OBSERVER_PROMPT,
         _observer_prompt(date, observer_context),
         DayObservation,
         model,
     )
-    _check_evidence(observation, observer_context, result, date)
+    _check_evidence(observation, observer_context, result, date, watched)
     print(f"  [Stage 1] Done. Topics: {observation.topics_raw}")
     return observation
 
 
 def _check_evidence(observation: DayObservation, shown_text: str, result: IngestResult, date: str,
-                    part: int | None = None) -> None:
-    """Drop the key moments the full-mode Observer cannot back (wisen/synthesis/evidence.py) and
-    save the count in a trace, which holds no session text."""
+                    watched: list, part: int | None = None) -> None:
+    """Drop the key moments and the watched situations the full-mode Observer cannot back
+    (wisen/synthesis/evidence.py) and save the counts in a trace, which holds no session text."""
     from wisen.synthesis import evidence, search_observer
 
-    dropped = evidence.keep_verified(
-        observation, evidence.turn_texts(result, date), evidence.shown_ids(shown_text))
+    texts, shown = evidence.turn_texts(result, date), evidence.shown_ids(shown_text)
+    dropped = evidence.keep_verified(observation, texts, shown)
+    situations_dropped = evidence.keep_verified_watched(observation, texts, shown, {w.watch_id for w in watched})
     record = {"date": date, "observer_mode": "full", "key_moments_dropped": dropped,
-              "key_moments_kept": len(observation.key_moments)}
+              "key_moments_kept": len(observation.key_moments),
+              "watched_situations_dropped": situations_dropped,
+              "watched_situations_kept": len(observation.watched_situations)}
     path = search_observer.save_trace(date, record if part is None else {**record, "part": part})
-    print(f"  [Stage 1] dropped {dropped} key moments without a verified quote; trace {path}")
+    print(f"  [Stage 1] dropped {dropped} key moments without a verified quote and {situations_dropped} "
+          f"watched situations that failed the check; trace {path}")
 
 
 def observer_identity(mode: str, model: str) -> tuple[str, str]:
@@ -396,10 +409,11 @@ def observer_identity(mode: str, model: str) -> tuple[str, str]:
     return (synth_model() if is_cli_model() else model), sha256(prompt.encode()).hexdigest()[:24]
 
 
-async def observe_part(prompt: str, model: str, result: IngestResult, date: str, part: int) -> DayObservation:
+async def observe_part(prompt: str, model: str, result: IngestResult, date: str, part: int,
+                       watched: list) -> DayObservation:
     """Stage 1 on one chunk of a big day."""
     observation = await _generate(OBSERVER_PROMPT, prompt, DayObservation, model)
-    _check_evidence(observation, prompt, result, date, part)
+    _check_evidence(observation, prompt, result, date, watched, part)
     return observation
 
 
@@ -431,6 +445,7 @@ def merge_lists(parts: list[DayObservation], texts: MergedText) -> DayObservatio
         yesterday_recs_followed=followed,
         yesterday_recs_ignored=[r for r in ignored_everywhere if r not in followed],
         turn_corrections=list(corrections.values()),
+        watched_situations=_unique([x for p in parts for x in p.watched_situations]),
     )
 
 
@@ -531,7 +546,7 @@ async def synthesize(result: IngestResult, date: str | None = None) -> Reflectio
     target_date = date or datetime.now(UTC).date().isoformat()
     yesterday_doc = await load_yesterday(target_date)
     model = get_model()
-    observation = await observe(result, target_date, yesterday_doc, model)
+    observation = await observe(result, target_date, yesterday_doc, model, [])
     # The file edits of the harness proposals become proposals in the synthesis job, not here.
     reflection = (await reflect(observation, facts.day_facts(result, target_date), target_date, model)).reflection
     await save_reflection(reflection)

@@ -84,7 +84,7 @@ def test_every_day_caller_uses_the_cut():
     tid = agent.turn_id(CROSSING, 2)
     assert tid in evidence.turn_texts(result, day8) and tid not in evidence.turn_texts(result, day7)
     # the Observer's prompt for 12-08 shows the second half only, under the whole session's turn ids
-    context = agent._build_observer_context(result, day8, None)
+    context = agent._build_observer_context(result, day8, None, [])
     assert "after midnight" in context and "late one" not in context
     assert f"[user-turn-id {tid}]" in context
 

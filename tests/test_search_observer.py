@@ -66,7 +66,7 @@ def _day():
 
 
 def _tools(yesterday=None) -> SearchTools:
-    return SearchTools(_day(), DATE, yesterday)
+    return SearchTools(_day(), DATE, yesterday, [])
 
 
 # ── list_sessions ──
@@ -89,7 +89,7 @@ def test_list_sessions_filters_and_first_message_cap():
     assert t.list_sessions(start="09:30").startswith("s2 ")          # s1 ended 09:20
     assert t.list_sessions(end="09:30").startswith("s1 ") and "s2" not in t.list_sessions(end="09:30")
     assert t.list_sessions(agent="cursor") == "no session matches"
-    long = SearchTools(IngestResult(sessions=[_session("l", [_user("w " * 400)])]), DATE, None)
+    long = SearchTools(IngestResult(sessions=[_session("l", [_user("w " * 400)])]), DATE, None, [])
     first = long.list_sessions().split('| "', 1)[1].rstrip('"')
     assert len(first) <= 300
     print("✓ list_sessions: agent/project/time filters, first message capped at 300 chars")
@@ -143,7 +143,7 @@ def test_search_hit_shape_time_order_and_session_filter():
 
 def test_search_snippet_around_match():
     long = _session("l", [_user("a" * 1000 + "NEEDLE" + "b" * 1000)])
-    t = SearchTools(IngestResult(sessions=[long]), DATE, None)
+    t = SearchTools(IngestResult(sessions=[long]), DATE, None, [])
     out = t.search_turns("NEEDLE")
     text = out.split("You: ", 1)[1]
     assert "NEEDLE" in text and 290 <= len(text.strip("…")) <= 310 and text.startswith("…") and text.endswith("…")
@@ -152,11 +152,11 @@ def test_search_snippet_around_match():
 
 def test_search_caps_at_20_and_says_how_many_more():
     turns = [_user(f"needle {i}", minute=i) for i in range(27)]
-    t = SearchTools(IngestResult(sessions=[_session("n", turns)]), DATE, None)
+    t = SearchTools(IngestResult(sessions=[_session("n", turns)]), DATE, None, [])
     out = t.search_turns("needle").splitlines()
     assert len(out) == HIT_CAP + 1 and out[-1] == "7 more, narrow the query"
     assert len(t.seen) == HIT_CAP                           # only the returned hits are seen
-    exactly = SearchTools(IngestResult(sessions=[_session("n", turns[:20])]), DATE, None).search_turns("needle")
+    exactly = SearchTools(IngestResult(sessions=[_session("n", turns[:20])]), DATE, None, []).search_turns("needle")
     assert "more" not in exactly
     print("✓ search_turns: 20 hits, then 'N more, narrow the query'")
 
@@ -310,7 +310,7 @@ def test_sdk_run_options_and_minimal_context():
     assert "s1" not in fake.prompt and "claude-code" not in fake.prompt
     assert run["max_turns_hit"] is False and run["usage"]["input_tokens"] == 10
     assert obs.turn_corrections[0].turn_id == agent.turn_id(s, 2)
-    print("✓ sdk run: four tools only, subscription env, max_turns 300, prompt is the date and the session count")
+    print("✓ sdk run: our five tools only, subscription env, max_turns 300, prompt is the date and the session count")
 
 
 def test_sdk_run_parses_final_json_reply_when_no_structured_output():
@@ -363,7 +363,7 @@ def test_observe_end_to_end_trace_and_filter():
     search_observer.subscription_refused = lambda models: None
     try:
         with _no_config(), _env(WISEN_SYNTH_MODEL=None):
-            obs = asyncio.run(search_observer.observe(_day(), DATE, None, "openai:x"))
+            obs = asyncio.run(search_observer.observe(_day(), DATE, None, "openai:x", []))
     finally:
         search_observer._run_sdk, search_observer.TRACE_DIR, search_observer.subscription_refused = saved
     assert [c.turn_id for c in obs.turn_corrections] == [agent.turn_id(tools_holder["t"].ids["s1"], 2)]
@@ -379,7 +379,7 @@ def test_observe_end_to_end_trace_and_filter():
     print("✓ observe: unseen corrections dropped, trace saved with calls, coverage, turns, wall time, no text")
 
 
-def test_api_runner_has_the_same_four_tools():
+def test_api_runner_has_the_same_five_tools():
     from pydantic_ai.messages import ModelResponse, ToolCallPart
     from pydantic_ai.models.function import AgentInfo, FunctionModel
 
@@ -393,10 +393,11 @@ def test_api_runner_has_the_same_four_tools():
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, _valid_observation())])
 
     obs, run = asyncio.run(search_observer._run_api(t, FunctionModel(model)))
-    assert seen_tools == ["list_sessions", "read_day_context", "read_session_turns", "search_turns"]
+    assert seen_tools == ["list_merged_rules_to_watch", "list_sessions", "read_day_context", "read_session_turns",
+                          "search_turns"]
     assert t.trace.calls[0]["args"] == {"session": "s1", "from": 2, "to": 2} and obs.topics_raw
     assert run["runner"] == "pydantic-ai"
-    print("✓ api runner: pydantic-ai agent with the same four tools")
+    print("✓ api runner: pydantic-ai agent with the same five tools")
 
 
 # ── the mode switch ──
@@ -433,7 +434,7 @@ def test_observe_switches_on_the_mode():
     calls = []
     OBS = DayObservation.model_validate(_valid_observation())
 
-    async def fake_search(result, date, yesterday, model):
+    async def fake_search(result, date, yesterday, model, watched):
         calls.append("search")
         return OBS
 
@@ -446,9 +447,9 @@ def test_observe_switches_on_the_mode():
     try:
         with _no_config():
             with _env(WISEN_OBSERVER_MODE=None):
-                assert asyncio.run(agent.observe(_day(), DATE, None, "m")) is OBS
+                assert asyncio.run(agent.observe(_day(), DATE, None, "m", [])) is OBS
             with _env(WISEN_OBSERVER_MODE="search"):
-                assert asyncio.run(agent.observe(_day(), DATE, None, "m")) is OBS
+                assert asyncio.run(agent.observe(_day(), DATE, None, "m", [])) is OBS
     finally:
         search_observer.observe, agent._generate = saved
     assert calls == ["full", "search"]
@@ -483,8 +484,10 @@ def test_job_result_records_the_mode():
         pass
 
     saved = (agent.load_yesterday, job.ingest_all, agent.observe, agent.reflect, agent.save_reflection,
-             job.loop.record_metrics, job.loop.record_proposals, job.get_model, job._save_observation)
+             job.loop.record_metrics, job.loop.record_proposals, job.get_model, job._save_observation,
+             job.after_merge.watched_rules)
     job._save_observation = no_save
+    job.after_merge.watched_rules = lambda store, day: []
     agent.load_yesterday, job.ingest_all, agent.observe, agent.reflect = history, ingest, observe, reflect
     agent.save_reflection, job.get_model = save, lambda: "m"
     job.loop.record_metrics, job.loop.record_proposals = (lambda *a: 0), (lambda *a, **k: [])
@@ -504,7 +507,8 @@ def test_job_result_records_the_mode():
                     raise AssertionError
     finally:
         (agent.load_yesterday, job.ingest_all, agent.observe, agent.reflect, agent.save_reflection,
-         job.loop.record_metrics, job.loop.record_proposals, job.get_model, job._save_observation) = saved
+         job.loop.record_metrics, job.loop.record_proposals, job.get_model, job._save_observation,
+         job.after_merge.watched_rules) = saved
     print("✓ job: the result says which mode ran; a bad mode fails at once")
 
 

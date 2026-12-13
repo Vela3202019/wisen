@@ -2,30 +2,36 @@
 Observer, search mode (`--observer-mode search`, WISEN_OBSERVER_MODE=search).
 
 Full mode puts the day's sessions in the context window. Here they stay in
-memory, and the agent explores them through four tools, then returns the same
+memory, and the agent explores them through five tools, then returns the same
 DayObservation. It starts with the Observer instructions, the date and the
 number of sessions the day has. Nothing else.
 
-The four tools do four different jobs (no two overlap), and each name says what
+The five tools do five different jobs (no two overlap), and each name says what
 it returns:
   list_sessions       one index line per session, filtered by metadata only
   search_turns        keyword or regex over turn text
   read_session_turns  the turns of one session by position
   read_day_context    configs, yesterday's reflection, the day's commits,
                       day stats, config diffs
+  list_merged_rules_to_watch
+                      the merged rules on the watch list, each with its yes or
+                      no behavior check (wisen/gardener/after_merge.py). Code
+                      reads them from the store before the run, as it reads the
+                      sessions; the tool only formats them
 
 They read the turns already in memory; no file is read again. wisen sets no
 token or tool-call budget. On the subscription the loop runs in the Claude
 Agent SDK, so Claude Code's own harness runs it and compacts its context; the
 one stop of ours is the harness `max_turns` safety limit, so a nightly job can
 never loop forever. With an API model (`WISEN_SYNTH_MODEL=api`) a pydantic-ai
-agent has the same four tools and no compaction.
+agent has the same five tools and no compaction.
 
 The tool layer records which turn ids it returned. After the run, a
 turn_correction naming any other id is dropped: the model can lose ids when its
 context is compacted, and the record must not hold an id it never saw. A key
 moment is dropped for the same reason, and when its quote is not in its turn
-(wisen/synthesis/evidence.py).
+(wisen/synthesis/evidence.py). A watched situation is dropped when its watch_id
+is not on the list, or its turn was not returned, or its quote is not in the turn.
 
 Each run saves a trace (every tool call, turns read, sessions opened, coverage,
 tokens, wall time) under ~/.wisen/observer-traces/. It holds no session text.
@@ -67,6 +73,7 @@ TOOLS_PROMPT = """
 ## Your tools
 
 The sessions of the day are not in this conversation. Four tools read them.
+A fifth tool, list_merged_rules_to_watch, lists the merged rules to watch. Call it once, at the start.
 
 When you have read what you need, reply with the DayObservation as one JSON object.
 """
@@ -91,10 +98,11 @@ class Trace:
 
 
 class SearchTools:
-    """The four tools over one day, plus what they returned."""
+    """The five tools over one day, plus what they returned. `watched` is the list of merged rules to watch."""
 
-    def __init__(self, result: IngestResult, date: str, yesterday_doc: dict | None):
+    def __init__(self, result: IngestResult, date: str, yesterday_doc: dict | None, watched: list):
         self.date = date
+        self.watched = watched
         self.configs = result.configs
         self.yesterday_doc = yesterday_doc
         self.result = result
@@ -225,6 +233,13 @@ class SearchTools:
             return facts.format_config_diff(self._day())
         raise ToolError(f"kind must be one of {', '.join(_CONTEXT_KINDS)}, not {kind!r}")
 
+    # ── list_merged_rules_to_watch ──
+
+    def list_merged_rules_to_watch(self) -> str:
+        from wisen.gardener import after_merge
+
+        return after_merge.format_watched(self.watched)
+
     # ── dispatch, trace ──
 
     def call(self, name: str, args: dict) -> str:
@@ -246,6 +261,8 @@ class SearchTools:
             return self.read_session_turns(a.get("session"), a.get("from"), a.get("to"), bool(a.get("full", False)))
         if name == "read_day_context":
             return self.read_day_context(a.get("kind"))
+        if name == "list_merged_rules_to_watch":
+            return self.list_merged_rules_to_watch()
         raise ToolError(f"unknown tool {name}")
 
     def keep_seen(self, observation: DayObservation) -> int:
@@ -258,6 +275,11 @@ class SearchTools:
     def keep_verified(self, observation: DayObservation) -> int:
         """Drop the key moments whose turn no tool returned or whose quote is not in it; how many dropped."""
         return evidence.keep_verified(observation, evidence.turn_texts(self.result, self.date), self.seen)
+
+    def keep_verified_watched(self, observation: DayObservation) -> int:
+        """Drop the watched situations that fail the check (wisen/synthesis/evidence.py); how many dropped."""
+        return evidence.keep_verified_watched(
+            observation, evidence.turn_texts(self.result, self.date), self.seen, {w.watch_id for w in self.watched})
 
     def summary(self) -> dict:
         return {
@@ -272,7 +294,7 @@ class SearchTools:
         }
 
 
-# ── The four tools' schemas, shared by both runners ──
+# ── The five tools' schemas, shared by both runners ──
 
 TOOL_SPECS = {
     "list_sessions": (
@@ -320,6 +342,11 @@ TOOL_SPECS = {
         "git committed that day, with their diffs. It never returns session data."), {
         "type": "object", "properties": {"kind": {"type": "string", "enum": list(_CONTEXT_KINDS)}},
         "required": ["kind"]}),
+    "list_merged_rules_to_watch": (
+        ("Returns the merged rules on the watch list. Each item has a watch_id, the rule and the file that has it, "
+         "why the rule was made, and one yes or no check. Use the watch_id in watched_situations. "
+         "The tool never returns session data and never says which answer is right."),
+        {"type": "object", "properties": {}}),
 }
 
 
@@ -363,7 +390,7 @@ async def _run_sdk(tools: SearchTools) -> tuple[DayObservation, dict]:
     options = ClaudeAgentOptions(
         model=synth_model().split(":", 1)[-1].strip(),
         system_prompt=system,
-        tools=[],                        # no built-in tools: only the four
+        tools=[],                        # no built-in tools: only ours
         mcp_servers={SERVER: _mcp_server(tools)},
         strict_mcp_config=True,          # none of the developer's MCP servers
         allowed_tools=[_TOOL_PREFIX + n for n in TOOL_SPECS],
@@ -442,9 +469,10 @@ def latest_trace(date: str) -> dict | None:
     return json.loads(files[-1].read_text()) if files else None
 
 
-async def observe(result: IngestResult, date: str, yesterday_doc: dict | None, model: str) -> DayObservation:
+async def observe(result: IngestResult, date: str, yesterday_doc: dict | None, model: str,
+                  watched: list) -> DayObservation:
     """Stage 1 in search mode: same inputs and output as `agent.observe`."""
-    tools = SearchTools(result, date, yesterday_doc)
+    tools = SearchTools(result, date, yesterday_doc, watched)
     print(f"  [Stage 1] Observer (search mode) exploring {len(tools.sessions)} sessions through tools "
           "(usually several minutes)...")
     if is_cli_model():
@@ -459,14 +487,18 @@ async def observe(result: IngestResult, date: str, yesterday_doc: dict | None, m
         observation, run = await _run_api(tools, model)
     dropped = tools.keep_seen(observation)
     moments_dropped = tools.keep_verified(observation)
+    situations_dropped = tools.keep_verified_watched(observation)
     summary = tools.summary()
     path = save_trace(date, {"date": date, "observer_mode": "search", **run, **summary,
                               "turn_corrections_dropped": dropped,
                               "turn_corrections_kept": len(observation.turn_corrections),
                               "key_moments_dropped": moments_dropped,
-                              "key_moments_kept": len(observation.key_moments)})
+                              "key_moments_kept": len(observation.key_moments),
+                              "watched_situations_dropped": situations_dropped,
+                              "watched_situations_kept": len(observation.watched_situations)})
     print(f"  [Stage 1] Done. Topics: {observation.topics_raw}")
     print(f"  [Stage 1] {summary['tool_calls']} tool calls, opened {len(summary['sessions_opened'])} of "
           f"{summary['sessions_in_day']} sessions, dropped {dropped} turn_corrections with unseen ids and "
-          f"{moments_dropped} key moments without a verified quote; trace {path}")
+          f"{moments_dropped} key moments without a verified quote, {situations_dropped} watched situations that failed the "
+          f"check; trace {path}")
     return observation

@@ -194,6 +194,17 @@ class TurnCorrection(BaseModel):
     kind: Literal["tool-rejection", "interruption", "explicit-correction", "rephrase-storm"]
 
 
+class WatchedSituation(BaseModel):
+    """One time that the situation of a merged rule came up in a session, and what the agent did.
+    Code checks the turn and the quote (wisen/synthesis/evidence.py) and decides right or wrong from
+    the answer (wisen/gardener/after_merge.py). The Observer never sees which answer is right."""
+    watch_id: str = Field(description="The watch_id of the check, as the list of merged rules to watch shows it.")
+    turn_id: str = Field(description="The turn_id of the typed user turn where the situation came up.")
+    quote: str = Field(description="Words copied from that turn that show the situation. Use … to skip text.")
+    answer: Literal["yes", "no"] = Field(description=(
+        "Your answer to the yes or no question of the check. Read what the agent did after that turn."))
+
+
 class DayObservation(BaseModel):
     # Mood signals observed in raw sessions
     mood_signals_user: str       # pattern analysis of how the user wrote prompts
@@ -214,6 +225,9 @@ class DayObservation(BaseModel):
     # Free-form day read (feeds Synthesizer as narrative context)
     day_summary: str
     turn_corrections: list[TurnCorrection] = Field(default_factory=list)
+    watched_situations: list[WatchedSituation] = Field(default_factory=list, description=(
+        "One item each time that the situation of a merged rule came up today. "
+        "Use an empty list when none came up. Do not record a rule for a situation that did not come up."))
 
 
 class MergedText(BaseModel):

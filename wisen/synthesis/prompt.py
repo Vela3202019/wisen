@@ -63,11 +63,20 @@ In yesterday's Reflection, compare each friction with today:
 
 ---
 
+## Merged rules to watch
+
+The user merged some rules into instruction files. Each rule has one yes or no check.
+When the situation of a rule comes up in a session today, add one item to watched_situations.
+Quote the typed user turn where the situation came up. Answer the check from what the agent did after that turn.
+Add no item for a situation that did not come up. Code decides if your answer is right. You never see which answer is right.
+
+---
+
 ## Rules
 
 - Do not invent patterns that are not there. If the day was smooth and aligned, say so clearly.
-- If a turn id was not shown to you, code drops the key moment or the correction that has it.
-- If the quote of a key moment is not in its turn, code drops the key moment.
+- If a turn id was not shown to you, code drops the key moment, the correction or the watched situation that has it.
+- If the quote of a key moment or a watched situation is not in its turn, code drops it.
 - In turn_corrections, label only the typed user turns that correct the agent. Give one label to each turn:
   - tool-rejection: the user declined a tool call.
   - interruption: the user stopped the agent in the middle of a turn.

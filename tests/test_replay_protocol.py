@@ -274,7 +274,7 @@ def test_observer_turns_and_stratified_negatives(tmp_path, monkeypatch):
     for scorer in ("miner", "observer"):
         rows = labels.comparisons("turn", "turns", "owner", scorer, result[f"{scorer}_version"])
         assert calibration.calibration(rows, "turn")["overall"]["kappa"] == 1
-    observation = asyncio.run(agent.observe(asyncio.run(load(None)), session.date, None, "fake"))
+    observation = asyncio.run(agent.observe(asyncio.run(load(None)), session.date, None, "fake", []))
     assert "turn_corrections" not in observation_packet(observation, session.date)
 
 
