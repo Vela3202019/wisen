@@ -141,6 +141,8 @@ All notable changes to wisen are recorded here. The format follows
 
 ### Fixed
 
+- Chat search skips malformed messages in Pi JSON exports and still finds the
+  valid turns around them.
 - Claude Code transcripts no longer count the `api-request-blob` copies of earlier
   messages as turns: they doubled tool calls and typed turns and gave a session an
   end time of "now".
