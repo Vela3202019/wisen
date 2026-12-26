@@ -286,7 +286,9 @@ def _parse_pi_json_file(path: Path, compiled: re.Pattern) -> list[SearchMatch]:
     def _turns_from_messages(messages: list, title: str) -> list[dict]:
         turns = []
         for m in messages:
-            role = _PI_ROLE_MAP.get(m.get("role", "").lower())
+            if not isinstance(m, dict) or not isinstance(m.get("role"), str):
+                continue
+            role = _PI_ROLE_MAP.get(m["role"].lower())
             if not role:
                 continue
             text = str(m.get("content", m.get("text", ""))).strip()
